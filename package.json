@@ -1,0 +1,15 @@
+{
+  "name": "surface-auditor",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "bun --filter '*' dev",
+    "dev:api": "bun --filter api dev",
+    "dev:web": "bun --filter web dev",
+    "test": "bun --filter api test",
+    "build": "bun --filter web build"
+  }
+}
