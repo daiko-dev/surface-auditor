@@ -10,12 +10,14 @@ import {
   assertScanReport,
   assertScoringConsistency,
   E2EAssertionError,
+  E2ESkipError,
   makeValidScanReportFixture,
 } from "./assertions.ts";
 import { MockSuite } from "./mocks.ts";
 import { allocateFreePorts } from "./ports.ts";
 import { REPO_ROOT, runCli } from "./servers.ts";
 import { createTempDbDir } from "./tempdb.ts";
+import { runCases, type SharedApiSuiteContext } from "../suites/helpers.ts";
 
 export interface SelfTestCheckResult {
   name: string;
@@ -228,6 +230,53 @@ export async function runSelfTest(): Promise<SelfTestSummary> {
       };
       assertEqual(parsed.ok, true, "py_helpers selftest ok");
       return `Chromium ${parsed.browserVersion ?? "unknown"} + contrast-check.py (${parsed.amberContrast} PASS / ${parsed.greyContrastRejected} REJECT) + Python negative checks OK`;
+    })
+  );
+
+  checks.push(
+    await runCheck("runner-skip-and-failure-semantics", async () => {
+      const skipErr = new E2ESkipError("simulated offline skip");
+      assert(!(skipErr instanceof E2EAssertionError), "E2ESkipError must not be an E2EAssertionError");
+      const mockCtx = { mocks: new MockSuite() } as unknown as SharedApiSuiteContext;
+      const results = await runCases(
+        [
+          {
+            meta: { id: "SELFTEST-PASS", tier: 1, features: ["F17"], surface: "cli", title: "pass" },
+            run: async () => "ok-evidence",
+          },
+          {
+            meta: { id: "SELFTEST-SKIP", tier: 1, features: ["F17"], surface: "cli", title: "skip" },
+            run: async () => {
+              throw new E2ESkipError("OS DNS unavailable for live check");
+            },
+          },
+          {
+            meta: { id: "SELFTEST-FAIL", tier: 1, features: ["F17"], surface: "cli", title: "fail" },
+            run: async () => {
+              throw new E2EAssertionError("expected failure");
+            },
+          },
+        ],
+        mockCtx
+      );
+      assertEqual(results.length, 3, "Expected 3 self-test results");
+      assertEqual(results[0].status, "passed", "pass status");
+      assertEqual(results[0].evidence, "ok-evidence", "pass evidence");
+      assertEqual(results[1].status, "skipped", "skip status");
+      assertEqual(results[1].evidence, "OS DNS unavailable for live check", "skip evidence");
+      assertEqual(results[1].error, null, "skip error must be null");
+      assertEqual(results[2].status, "failed", "fail status");
+      assertEqual(results[2].error, "expected failure", "fail error");
+
+      const files = collectE2EFiles(join(REPO_ROOT, "tests/e2e"));
+      const legacySkipMarker = ["Air-gapped", "DNS", "skip"].join(" ");
+      const legacyHelperName = ["assertScanSuccess", "OrAirgapped"].join("");
+      for (const file of files) {
+        const text = readFileSync(file, "utf8");
+        assert(!text.includes(legacySkipMarker), `Legacy disguised skip string found in ${file}`);
+        assert(!text.includes(legacyHelperName), `Removed helper reference found in ${file}`);
+      }
+      return `runCases() skip/failure semantics verified and 0 legacy skip markers across ${files.length} files`;
     })
   );
 

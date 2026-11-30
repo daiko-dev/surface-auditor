@@ -32,6 +32,10 @@ from harness.py_helpers import (  # noqa: E402
 )
 
 
+class SkipTestError(Exception):
+    """Raised when a live full-stack E2E test lacks required runtime preconditions (e.g. DNS)."""
+
+
 def make_scan_report(
     domain: str = "fixture.test",
     risk_score: int = 68,
@@ -188,6 +192,38 @@ def submit_scan(page: Any, domain: str) -> None:
     inp = get_domain_input(page)
     inp.fill(domain)
     get_scan_button(page).click()
+
+
+def wait_scan_button_ready(page: Any, timeout: int = 15000) -> None:
+    page.wait_for_function(
+        """() => {
+            const btn = [...document.querySelectorAll('button')].find(
+                b => /Auditar\\s+Superficie/i.test(b.innerText || '')
+            );
+            return !!btn && !btn.disabled && btn.getAttribute('aria-disabled') !== 'true';
+        }""",
+        timeout=timeout,
+    )
+
+
+def trigger_rate_limit_429(page: Any, domain: str = "example.com", max_attempts: int = 4) -> None:
+    rate_limit_re = re.compile(r"demasiad|solicitudes|l[ií]mite|rate|429|espera|intenta", re.I)
+    for _ in range(max_attempts):
+        wait_scan_button_ready(page, timeout=15000)
+        with page.expect_response(
+            lambda r: "/api/scan" in r.url and r.request.method == "POST",
+            timeout=20000,
+        ) as resp_info:
+            submit_scan(page, domain)
+        resp = resp_info.value
+        if resp.status == 429:
+            page.locator("[role='alert']").filter(has_text=rate_limit_re).first.wait_for(
+                state="visible", timeout=5000
+            )
+            return
+        if resp.status != 200:
+            raise AssertionError(f"Expected 200 or 429 from /api/scan on rate-limit stack, got {resp.status}")
+    raise AssertionError("Expected live 429 RATE_LIMITED Spanish alert")
 
 
 def get_kpi_boxes(page: Any) -> list[dict[str, float]]:
@@ -456,7 +492,7 @@ def t1_f14_02(uc: UiTestContext) -> str:
         assert m, f"Unexpected body background: {res['bg']}"
         r, g, b = int(m.group(1)), int(m.group(2)), int(m.group(3))
         assert r < 40 and g < 45 and b < 55, f"Expected dark obsidian canvas, got {res['bg']}"
-        assert "gradient" not in res["bgImg"].lower() or res["bgImg"] == "none", f"Unexpected body gradient: {res['bgImg']}"
+        assert "gradient" not in res["bgImg"].lower(), f"Unexpected body gradient: {res['bgImg']}"
         has_amber = False
         for c in res["btnBgs"]:
             cm = re.match(r"rgba?\((\d+),\s*(\d+),\s*(\d+)", c)
@@ -804,7 +840,7 @@ def t2_f13_01(uc: UiTestContext) -> str:
         get_tab(page, r"Reporte\s+IA").click()
         get_ai_generate_button(page).click()
         panel = get_active_tabpanel(page)
-        page.wait_for_timeout(200)
+        panel.get_by_text(re.compile(r"Resumen", re.I)).first.wait_for(state="visible", timeout=5000)
         assert page.evaluate("() => window.__xss === undefined"), "XSS executed in AI Markdown!"
         assert panel.locator("script, iframe, object, embed, svg[onload], img[onerror]").count() == 0
         assert panel.locator("a[href^='javascript:'], a[href^='data:']").count() == 0
@@ -858,10 +894,20 @@ def t2_f13_03(uc: UiTestContext) -> str:
         click_demo(page)
         get_tab(page, r"Reporte\s+IA").click()
         get_ai_generate_button(page).click()
-        page.wait_for_timeout(200)
+        panel = get_active_tabpanel(page)
+        panel.get_by_text("echo unclosed").first.wait_for(state="visible", timeout=5000)
         audit_overflow_and_geometry(page, "malformed-md-375")
+        with page.expect_response(
+            lambda r: "/api/analyze" in r.url and r.request.method == "POST",
+            timeout=5000,
+        ) as resp2:
+            get_ai_generate_button(page).click()
+        assert resp2.value.status == 200
+        page.wait_for_timeout(200)
+        audit_overflow_and_geometry(page, "whitespace-md-375")
+        assert calls == 2
         trap.assert_clean()
-        return "Unclosed code fence and long token handled without overflow or crash"
+        return "Unclosed code fence, long token, and whitespace Markdown handled without overflow or crash"
     finally:
         ctx.close()
 
@@ -906,8 +952,17 @@ def t2_f13_05(uc: UiTestContext) -> str:
         page.locator("[role='alert']").first.wait_for(state="visible", timeout=5000)
         click_demo(page)
         get_tab(page, r"Reporte\s+IA").click()
-        get_ai_generate_button(page).click()
-        page.wait_for_timeout(200)
+        with page.expect_response(
+            lambda r: "/api/analyze" in r.url and r.request.method == "POST",
+            timeout=5000,
+        ) as r_ai:
+            get_ai_generate_button(page).click()
+        assert r_ai.value.status == 504
+        panel = get_active_tabpanel(page)
+        panel.locator("[role='alert'], [role='status']").or_(
+            panel.get_by_text(re.compile(r"timeout|tiempo|error|504", re.I))
+        ).first.wait_for(state="visible", timeout=5000)
+        assert get_export_button(page).is_enabled()
         trap.assert_clean(allow_http_status_console_errors=True)
         return "Resilient handling of 502 HTML, 504 timeout, and aborted history fetch"
     finally:
@@ -974,14 +1029,18 @@ def t2_f14_02(uc: UiTestContext) -> str:
 
         def handle_scan(route: Any) -> None:
             payload = route.request.post_data_json or {}
-            seen.append(str(payload.get("domain", "")))
-            route_json(route, 200, make_scan_report("example.com"))
+            sent = str(payload.get("domain", ""))
+            seen.append(sent)
+            route_json(route, 200, make_scan_report(sent or "missing.test"))
 
         page.route("**/api/scan", handle_scan)
         page.goto(uc.args.web_url, wait_until="networkidle")
         submit_scan(page, "  EXAMPLE.COM  ")
         page.get_by_role("tablist").first.wait_for(state="visible", timeout=5000)
-        assert seen == ["example.com"] or "example.com" in page.locator("main").inner_text().lower()
+        assert seen == ["example.com"], (
+            f"Expected UI to trim whitespace and lowercase domain before POST /api/scan, got {seen!r}"
+        )
+        assert "example.com" in page.locator("main").inner_text()
         trap.assert_clean()
         return f"Domain trimmed/normalized cleanly (sent={seen})"
     finally:
@@ -1079,7 +1138,7 @@ def t2_f14_06(uc: UiTestContext) -> str:
         assert re.search(r"bajo", page.locator("main").inner_text(), re.I)
 
         submit_scan(page, long_dom)
-        page.wait_for_timeout(200)
+        page.locator("main").get_by_text(re.compile(r"cr[ií]tico", re.I)).first.wait_for(state="visible", timeout=5000)
         audit_overflow_and_geometry(page, "long-domain-100")
         assert "100" in page.locator("main").inner_text()
         assert re.search(r"cr[ií]tico", page.locator("main").inner_text(), re.I)
@@ -1222,6 +1281,8 @@ def t2_f15_05(uc: UiTestContext) -> str:
         page.route(re.compile(r".*/api/history(?:\?.*)?$"), lambda r: route_json(r, 500, {"error": "DB unavailable"}))
         page.reload(wait_until="networkidle")
         page.wait_for_timeout(200)
+        assert get_domain_input(page).is_visible(), "Domain input must remain visible on 500 /api/history"
+        assert get_demo_button(page).is_enabled(), "Demo button must remain enabled on 500 /api/history"
         trap.assert_clean(allow_http_status_console_errors=True)
         return "Empty History and 500 error state handled gracefully"
     finally:
@@ -1283,10 +1344,12 @@ def t3_ui_01(uc: UiTestContext) -> str:
         get_tab(page, r"Subdominios").click()
         p1 = get_active_tabpanel(page)
         p1.locator("input").first.fill("api")
+        assert "api." in p1.inner_text().lower()
         p1.locator("input").first.fill("")
         get_tab(page, r"Cabeceras\s+HTTP").click()
         p2 = get_active_tabpanel(page)
         p2.locator("input").first.fill("Content-Security-Policy")
+        assert "content-security-policy" in p2.inner_text().lower()
         get_tab(page, r"Reporte\s+IA").click()
         with page.expect_download() as dl:
             get_export_button(page).click()
@@ -1316,7 +1379,7 @@ def t3_ui_02(uc: UiTestContext) -> str:
 
 def t3_ui_03(uc: UiTestContext) -> str:
     if not uc.dns_available:
-        return "Air-gapped DNS skip"
+        raise SkipTestError("OS DNS unavailable for live full-stack scan")
     ctx, page, trap = uc.new_context()
     try:
         reset_mocks(uc.args.mock_control_url)
@@ -1344,7 +1407,7 @@ def t3_ui_03(uc: UiTestContext) -> str:
 
 def t3_ui_04(uc: UiTestContext) -> str:
     if not uc.dns_available:
-        return "Air-gapped DNS skip"
+        raise SkipTestError("OS DNS unavailable for live full-stack scan")
     ctx, page, trap = uc.new_context()
     try:
         reset_mocks(uc.args.mock_control_url)
@@ -1354,8 +1417,13 @@ def t3_ui_04(uc: UiTestContext) -> str:
         page.get_by_role("tablist").first.wait_for(state="visible", timeout=15000)
 
         post_control(uc.args.mock_control_url, "/__control/crt", {"subdomains": ["api.example.com", "new-staging.example.com"]})
-        submit_scan(page, "example.com")
-        page.wait_for_timeout(1200)
+        with page.expect_response(
+            lambda r: "/api/scan" in r.url and r.request.method == "POST",
+            timeout=20000,
+        ) as r2:
+            submit_scan(page, "example.com")
+        assert r2.value.status == 200
+        page.wait_for_timeout(300)
         body = page.locator("body").inner_text()
         if "new-staging.example.com" not in body or "legacy.example.com" not in body:
             compare_btn = page.get_by_role("button", name=re.compile(r"comparar|diff|diferencias", re.I))
@@ -1373,7 +1441,7 @@ def t3_ui_04(uc: UiTestContext) -> str:
 
 def t3_ui_05(uc: UiTestContext) -> str:
     if not uc.dns_available:
-        return "Air-gapped DNS skip"
+        raise SkipTestError("OS DNS unavailable for live full-stack scan")
     ctx, page, trap = uc.new_context()
     try:
         reset_mocks(uc.args.mock_control_url)
@@ -1408,15 +1476,20 @@ def t3_ui_06(uc: UiTestContext) -> str:
 
 def t3_ui_07(uc: UiTestContext) -> str:
     if not uc.dns_available:
-        return "Air-gapped DNS skip"
+        raise SkipTestError("OS DNS unavailable for live full-stack scan")
     ctx, page, trap = uc.new_context()
     try:
         reset_mocks(uc.args.mock_control_url)
         page.goto(uc.args.web_url, wait_until="networkidle")
         submit_scan(page, "example.com")
         page.get_by_role("tablist").first.wait_for(state="visible", timeout=15000)
-        submit_scan(page, "example.org")
-        page.wait_for_timeout(1000)
+        with page.expect_response(
+            lambda r: "/api/scan" in r.url and r.request.method == "POST",
+            timeout=20000,
+        ) as r2:
+            submit_scan(page, "example.org")
+        assert r2.value.status == 200
+        page.locator("main").get_by_text("example.org").first.wait_for(state="visible", timeout=5000)
         page.reload(wait_until="networkidle")
         page.get_by_text("example.com").first.wait_for(state="visible", timeout=5000)
         page.get_by_role("button", name=re.compile(r"example\.com", re.I)).first.click()
@@ -1424,12 +1497,13 @@ def t3_ui_07(uc: UiTestContext) -> str:
         trap.assert_clean()
         return "T3-UI-07 SQLite history persisted across reload and replayed scan"
     finally:
+        reset_mocks(uc.args.mock_control_url)
         ctx.close()
 
 
 def t3_ui_08(uc: UiTestContext) -> str:
     if not uc.dns_available:
-        return "Air-gapped DNS skip"
+        raise SkipTestError("OS DNS unavailable for live full-stack scan")
     ctx, page, trap = uc.new_context()
     try:
         reset_mocks(uc.args.mock_control_url)
@@ -1453,23 +1527,17 @@ def t3_ui_08(uc: UiTestContext) -> str:
 
 def t3_ui_09(uc: UiTestContext) -> str:
     if not uc.dns_available:
-        return "Air-gapped DNS skip"
+        raise SkipTestError("OS DNS unavailable for live full-stack scan")
     ctx, page, trap = uc.new_context()
     try:
+        reset_mocks(uc.args.mock_control_url)
         page.goto(uc.args.web_ratelimit_url, wait_until="networkidle")
-        hit_429 = False
-        for _ in range(4):
-            submit_scan(page, "example.com")
-            page.wait_for_timeout(700)
-            if page.locator("[role='alert']").count() > 0:
-                if re.search(r"demasiad|solicitudes|l[ií]mite|rate|429|espera|intenta", page.locator("[role='alert']").first.inner_text(), re.I):
-                    hit_429 = True
-                    break
-        assert hit_429, "Expected live 429 RATE_LIMITED Spanish alert"
+        trigger_rate_limit_429(page, "example.com", max_attempts=4)
         click_demo(page)
         trap.assert_clean(allow_http_status_console_errors=True)
         return "T3-UI-09 live 429 rate-limit alert and Demo fallback verified"
     finally:
+        reset_mocks(uc.args.mock_control_url)
         ctx.close()
 
 
@@ -1477,7 +1545,7 @@ def t3_ui_09(uc: UiTestContext) -> str:
 
 def t4_01(uc: UiTestContext) -> str:
     if not uc.dns_available:
-        return "Air-gapped DNS skip"
+        raise SkipTestError("OS DNS unavailable for live full-stack scan")
     ctx, page, trap = uc.new_context({"width": 1440, "height": 900})
     try:
         reset_mocks(uc.args.mock_control_url)
@@ -1509,7 +1577,7 @@ def t4_01(uc: UiTestContext) -> str:
 
 def t4_02(uc: UiTestContext) -> str:
     if not uc.dns_available:
-        return "Air-gapped DNS skip"
+        raise SkipTestError("OS DNS unavailable for live full-stack scan")
     ctx, page, trap = uc.new_context()
     try:
         reset_mocks(uc.args.mock_control_url)
@@ -1519,8 +1587,13 @@ def t4_02(uc: UiTestContext) -> str:
         page.get_by_role("tablist").first.wait_for(state="visible", timeout=15000)
 
         post_control(uc.args.mock_control_url, "/__control/crt", {"subdomains": ["api.example.com", "staging-exposed.example.com"]})
-        submit_scan(page, "example.com")
-        page.wait_for_timeout(1200)
+        with page.expect_response(
+            lambda r: "/api/scan" in r.url and r.request.method == "POST",
+            timeout=20000,
+        ) as r2:
+            submit_scan(page, "example.com")
+        assert r2.value.status == 200
+        page.wait_for_timeout(300)
         txt = page.locator("body").inner_text()
         if "staging-exposed.example.com" not in txt or "old-vpn.example.com" not in txt:
             compare_btn = page.get_by_role("button", name=re.compile(r"comparar|diff|diferencias", re.I))
@@ -1542,11 +1615,15 @@ def t4_03(uc: UiTestContext) -> str:
         page.goto(uc.args.web_url, wait_until="networkidle")
         click_demo(page)
         get_tab(page, r"Subdominios").click()
-        inp = get_active_tabpanel(page).locator("input").first
+        sub_panel = get_active_tabpanel(page)
+        inp = sub_panel.locator("input").first
         inp.fill("zzz-missing")
+        assert re.search(r"ning[uú]n|sin\s+resultados|no\s+se\s+encontr|coincid", sub_panel.inner_text(), re.I)
         inp.fill("")
         get_tab(page, r"Cabeceras\s+HTTP").click()
-        get_active_tabpanel(page).get_by_role("button", name=re.compile(r"copiar", re.I)).first.click()
+        hdr_panel = get_active_tabpanel(page)
+        hdr_panel.get_by_role("button", name=re.compile(r"copiar", re.I)).first.click()
+        hdr_panel.get_by_text(re.compile(r"copiado", re.I)).first.wait_for(state="visible", timeout=3000)
         get_tab(page, r"Reporte\s+IA").click()
         with page.expect_download() as dl:
             get_export_button(page).click()
@@ -1559,7 +1636,7 @@ def t4_03(uc: UiTestContext) -> str:
 
 def t4_04(uc: UiTestContext) -> str:
     if not uc.dns_available:
-        return "Air-gapped DNS skip"
+        raise SkipTestError("OS DNS unavailable for live full-stack scan")
     ctx, page, trap = uc.new_context()
     try:
         page.goto(uc.args.web_nokey_url, wait_until="networkidle")
@@ -1688,7 +1765,7 @@ def t4_09(uc: UiTestContext) -> str:
 
 def t4_10(uc: UiTestContext) -> str:
     if not uc.dns_available:
-        return "Air-gapped DNS skip"
+        raise SkipTestError("OS DNS unavailable for live full-stack scan")
     ctx, page, trap = uc.new_context()
     try:
         reset_mocks(uc.args.mock_control_url)
@@ -1697,24 +1774,28 @@ def t4_10(uc: UiTestContext) -> str:
         submit_scan(page, "example.com")
         page.get_by_role("tablist").first.wait_for(state="visible", timeout=15000)
         get_tab(page, r"Reporte\s+IA").click()
-        get_ai_generate_button(page).click()
-        page.locator("[role='alert'], [role='status']").first.wait_for(state="visible", timeout=8000)
+        panel = get_active_tabpanel(page)
+        with page.expect_response(
+            lambda r: "/api/analyze" in r.url and r.request.method == "POST",
+            timeout=15000,
+        ) as r_err:
+            get_ai_generate_button(page).click()
+        assert r_err.value.status in (500, 502)
+        panel.locator("[role='alert'], [role='status']").or_(
+            panel.get_by_text(re.compile(r"error|fallo|502|500|reintentar", re.I))
+        ).first.wait_for(state="visible", timeout=5000)
 
         post_control(uc.args.mock_control_url, "/__control/llm", {"mode": "success"})
-        get_ai_generate_button(page).click()
-        get_active_tabpanel(page).get_by_text(re.compile(r"Resumen Ejecutivo", re.I)).first.wait_for(state="visible", timeout=10000)
+        with page.expect_response(
+            lambda r: "/api/analyze" in r.url and r.request.method == "POST",
+            timeout=15000,
+        ) as r_ok:
+            get_ai_generate_button(page).click()
+        assert r_ok.value.status == 200
+        panel.get_by_text(re.compile(r"Resumen Ejecutivo", re.I)).first.wait_for(state="visible", timeout=10000)
 
-        # Rate-limit recovery check on WEB_RATELIMIT
         page.goto(uc.args.web_ratelimit_url, wait_until="networkidle")
-        saw_rl = False
-        for _ in range(4):
-            submit_scan(page, "example.com")
-            page.wait_for_timeout(700)
-            if page.locator("[role='alert']").count() > 0:
-                if re.search(r"demasiad|solicitudes|l[ií]mite|rate|429|espera|intenta", page.locator("[role='alert']").first.inner_text(), re.I):
-                    saw_rl = True
-                    break
-        assert saw_rl, "Expected 429 rate-limit error banner on WEB_RATELIMIT"
+        trigger_rate_limit_429(page, "example.com", max_attempts=4)
         click_demo(page)
         trap.assert_clean(allow_http_status_console_errors=True)
         return "T4-10 Upstream LLM 502 recovery & 429 rate-limit fallback verified"
@@ -1794,10 +1875,10 @@ TESTS: list[tuple[str, str, list[str], str, Callable[[UiTestContext], str]]] = [
 
 def build_inventory_summary() -> dict[str, Any]:
     by_tier = {
-        "tier1": {"total": 0, "passed": 0, "failed": 0},
-        "tier2": {"total": 0, "passed": 0, "failed": 0},
-        "tier3": {"total": 0, "passed": 0, "failed": 0},
-        "tier4": {"total": 0, "passed": 0, "failed": 0},
+        "tier1": {"total": 0, "passed": 0, "failed": 0, "skipped": 0},
+        "tier2": {"total": 0, "passed": 0, "failed": 0, "skipped": 0},
+        "tier3": {"total": 0, "passed": 0, "failed": 0, "skipped": 0},
+        "tier4": {"total": 0, "passed": 0, "failed": 0, "skipped": 0},
     }
     by_feature: dict[str, dict[str, int]] = {
         "F13": {"tier1": 0, "tier2": 0},
@@ -1853,10 +1934,10 @@ def main() -> int:
     started = time.time()
     results: list[dict[str, Any]] = []
     by_tier = {
-        "tier1": {"total": 0, "passed": 0, "failed": 0},
-        "tier2": {"total": 0, "passed": 0, "failed": 0},
-        "tier3": {"total": 0, "passed": 0, "failed": 0},
-        "tier4": {"total": 0, "passed": 0, "failed": 0},
+        "tier1": {"total": 0, "passed": 0, "failed": 0, "skipped": 0},
+        "tier2": {"total": 0, "passed": 0, "failed": 0, "skipped": 0},
+        "tier3": {"total": 0, "passed": 0, "failed": 0, "skipped": 0},
+        "tier4": {"total": 0, "passed": 0, "failed": 0, "skipped": 0},
     }
     by_feature = {
         "F13": {"tier1": 0, "tier2": 0},
@@ -1881,6 +1962,11 @@ def main() -> int:
                     status = "passed"
                     error = None
                     by_tier[tier]["passed"] += 1
+                except SkipTestError as exc:
+                    evidence = str(exc) or "Skipped"
+                    status = "skipped"
+                    error = None
+                    by_tier[tier]["skipped"] += 1
                 except Exception as exc:
                     evidence = ""
                     status = "failed"
@@ -1898,13 +1984,14 @@ def main() -> int:
                     "evidence": evidence,
                     "error": error,
                 })
-                tag = "PASS" if status == "passed" else "FAIL"
+                tag = "PASS" if status == "passed" else "SKIP" if status == "skipped" else "FAIL"
                 print(f"[{tag}] {tid} ({dur_ms}ms) - {evidence or error}", flush=True)
         finally:
             browser.close()
 
     passed = sum(1 for r in results if r["status"] == "passed")
     failed = sum(1 for r in results if r["status"] == "failed")
+    skipped = sum(1 for r in results if r["status"] == "skipped")
     report = {
         "runner": "python-playwright",
         "playwrightVersion": getattr(playwright, "__version__", "unknown"),
@@ -1914,7 +2001,7 @@ def main() -> int:
             "total": len(results),
             "passed": passed,
             "failed": failed,
-            "skipped": 0,
+            "skipped": skipped,
             "byTier": by_tier,
             "byFeature": by_feature,
         },

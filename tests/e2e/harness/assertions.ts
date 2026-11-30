@@ -20,6 +20,13 @@ export class E2EAssertionError extends Error {
   }
 }
 
+export class E2ESkipError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "E2ESkipError";
+  }
+}
+
 export function fail(message: string): never {
   throw new E2EAssertionError(message);
 }
@@ -293,6 +300,16 @@ export function assertScoringConsistency(report: ScanReportShape): void {
     assert(
       riskScore <= 15,
       `Unreachable HTTP with strict email should not inflate riskScore (got ${riskScore})`
+    );
+  }
+  if (
+    http.statusCode === null &&
+    http.exposedStack.server === null &&
+    http.exposedStack.poweredBy === null
+  ) {
+    assert(
+      riskScore <= 40,
+      `Unreachable HTTP without exposed stack must not inflate beyond email max 40 (got ${riskScore})`
     );
   }
 }

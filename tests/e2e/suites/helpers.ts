@@ -2,6 +2,7 @@ import {
   assert,
   assertErrorCode,
   assertScanReport,
+  E2ESkipError,
   makeValidScanReportFixture,
 } from "../harness/assertions.ts";
 import type { MockSuite } from "../harness/mocks.ts";
@@ -12,6 +13,25 @@ import type {
   NetworkCapabilities,
   ScanReportShape,
 } from "../harness/types.ts";
+
+export { E2ESkipError };
+
+export function skipTest(reason: string): never {
+  throw new E2ESkipError(reason);
+}
+
+export function requireDns(ctx: SharedApiSuiteContext, contextLabel: string): void {
+  if (!ctx.network.dnsAvailable) {
+    throw new E2ESkipError(`OS DNS unavailable: ${contextLabel}`);
+  }
+}
+
+export function requireHttps(ctx: SharedApiSuiteContext, contextLabel: string): void {
+  requireDns(ctx, contextLabel);
+  if (!ctx.network.httpsAvailable) {
+    throw new E2ESkipError(`Outbound HTTPS unavailable: ${contextLabel}`);
+  }
+}
 
 export interface SharedApiSuiteContext {
   network: NetworkCapabilities;
@@ -45,13 +65,23 @@ export async function runCases(
         error: null,
       });
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      results.push({
-        ...tc.meta,
-        status: "failed",
-        durationMs: Date.now() - start,
-        error: message,
-      });
+      if (err instanceof E2ESkipError) {
+        results.push({
+          ...tc.meta,
+          status: "skipped",
+          durationMs: Date.now() - start,
+          evidence: err.message,
+          error: null,
+        });
+      } else {
+        const message = err instanceof Error ? err.message : String(err);
+        results.push({
+          ...tc.meta,
+          status: "failed",
+          durationMs: Date.now() - start,
+          error: message,
+        });
+      }
     } finally {
       ctx.mocks.resetAll();
     }
@@ -110,7 +140,29 @@ export async function getOrCreateValidScanReport(
   return res.json;
 }
 
-export function assertScanSuccessOrAirgapped(
+export function assertScanSuccessOrSkip(
+  ctx: SharedApiSuiteContext,
+  res: { status: number; text: string; json: unknown },
+  domain: string
+): asserts res is { status: number; text: string; json: ScanReportShape } {
+  if (!ctx.network.dnsAvailable) {
+    assertErrorCode(
+      res.status,
+      res.json,
+      [422],
+      ["DNS_RESOLUTION_FAILED"],
+      `Offline DNS scan for ${domain}`
+    );
+    throw new E2ESkipError(`OS DNS unavailable for live scan of ${domain}`);
+  }
+  assert(
+    res.status === 200,
+    `POST /api/scan ${domain} expected 200, got ${res.status}: ${res.text}`
+  );
+  assertScanReport(res.json, { requireId: true });
+}
+
+export function assertScanSuccessOrOfflineDns422(
   ctx: SharedApiSuiteContext,
   res: { status: number; text: string; json: unknown },
   domain: string
@@ -121,7 +173,7 @@ export function assertScanSuccessOrAirgapped(
       res.json,
       [422],
       ["DNS_RESOLUTION_FAILED"],
-      `Air-gapped DNS scan for ${domain}`
+      `Offline DNS control scan for ${domain}`
     );
     return false;
   }

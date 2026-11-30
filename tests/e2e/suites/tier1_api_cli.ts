@@ -16,12 +16,15 @@ import {
 import { REPO_ROOT, runCli, spawnApiServer } from "../harness/servers.ts";
 import type { E2ETestMeta, E2ETestResult } from "../harness/types.ts";
 import {
-  assertScanSuccessOrAirgapped,
+  assertScanSuccessOrOfflineDns422,
+  assertScanSuccessOrSkip,
   getOrCreateValidScanReport,
   httpJson,
   isAllowedUntrackedDoc,
   postAnalyze,
   postScan,
+  requireDns,
+  requireHttps,
   runCases,
   type ApiSuiteCase,
   type SharedApiSuiteContext,
@@ -163,11 +166,9 @@ const TIER1_CASES: ApiSuiteCase[] = [
     meta: { id: "T1-F03-02", tier: 1, features: ["F3"], surface: "api", title: "POST /api/scan returns typed ScanReport contract" },
     run: async (ctx) => {
       const res = await postScan(ctx.mainApi.url, "example.com");
-      if (assertScanSuccessOrAirgapped(ctx, res, "example.com")) {
-        ctx.cachedExampleScan = res.json;
-        return `POST /api/scan -> 200 id=${res.json.id} score=${res.json.riskScore}`;
-      }
-      return "Air-gapped DNS: clean 422 DNS_RESOLUTION_FAILED";
+      assertScanSuccessOrSkip(ctx, res, "example.com");
+      ctx.cachedExampleScan = res.json;
+      return `POST /api/scan -> 200 id=${res.json.id} score=${res.json.riskScore}`;
     },
   },
   {
@@ -186,29 +187,29 @@ const TIER1_CASES: ApiSuiteCase[] = [
     meta: { id: "T1-F03-04", tier: 1, features: ["F3"], surface: "api", title: "GET /api/history and ?limit=1 match HistorySummary schema" },
     run: async (ctx) => {
       if (ctx.network.dnsAvailable) {
-        await postScan(ctx.mainApi.url, "example.com");
-        await postScan(ctx.mainApi.url, "example.org");
+        const s1 = await postScan(ctx.mainApi.url, "example.com");
+        assertEqual(s1.status, 200, "example.com scan");
+        const s2 = await postScan(ctx.mainApi.url, "example.org");
+        assertEqual(s2.status, 200, "example.org scan");
       }
       const allRes = await httpJson(`${ctx.mainApi.url}/api/history`);
       assertEqual(allRes.status, 200, "GET /api/history");
       const scans = assertHistoryListPayload(allRes.json);
+      if (scans.length === 0) {
+        requireDns(ctx, "T1-F03-04 history item validation");
+      }
       const limRes = await httpJson(`${ctx.mainApi.url}/api/history?limit=1`);
       assertEqual(limRes.status, 200, "GET /api/history?limit=1");
       const limScans = assertHistoryListPayload(limRes.json);
-      if (scans.length >= 1) {
-        assertEqual(limScans.length, 1, "limit=1 must return 1 item");
-      }
+      assert(scans.length >= 1, "Expected >= 1 scan in history");
+      assertEqual(limScans.length, 1, "limit=1 must return 1 item");
       return `History schema validated (${scans.length} scans)`;
     },
   },
   {
     meta: { id: "T1-F03-05", tier: 1, features: ["F3"], surface: "api", title: "GET /api/history/:id and /api/history/diff match schemas" },
     run: async (ctx) => {
-      if (!ctx.network.dnsAvailable) {
-        const emptyDiff = await httpJson(`${ctx.mainApi.url}/api/history/diff?fromId=1&toId=2`);
-        assert([400, 404].includes(emptyDiff.status), "Expected 400/404 on empty DB");
-        return "Air-gapped: verified /api/history/diff validation/not-found";
-      }
+      requireDns(ctx, "T1-F03-05 history/:id and /diff schemas");
       ctx.mocks.crt.setState({ subdomains: ["api.example.com"] });
       const s1 = await postScan(ctx.mainApi.url, "example.com");
       assertEqual(s1.status, 200, "Scan 1");
@@ -238,28 +239,22 @@ const TIER1_CASES: ApiSuiteCase[] = [
     meta: { id: "T1-F04-01", tier: 1, features: ["F4"], surface: "api", title: "Public domain passes SSRF guard and resolves public A records" },
     run: async (ctx) => {
       const res = await postScan(ctx.mainApi.url, "example.com");
-      if (assertScanSuccessOrAirgapped(ctx, res, "example.com")) {
-        assert(res.json.dns.a.length > 0, "Expected public IPv4 A records for example.com");
-        return `example.com resolved A=${res.json.dns.a.join(",")}`;
-      }
-      return "Air-gapped DNS: clean 422 DNS_RESOLUTION_FAILED";
+      assertScanSuccessOrSkip(ctx, res, "example.com");
+      assert(res.json.dns.a.length > 0, "Expected public IPv4 A records for example.com");
+      return `example.com resolved A=${res.json.dns.a.join(",")}`;
     },
   },
   {
-    meta: { id: "T1-F04-02", tier: 1, features: ["F4"], surface: "api", title: "Loopback-resolving DNS aliases (localtest.me, --1.sslip.io) blocked 422" },
+    meta: { id: "T1-F04-02", tier: 1, features: ["F4"], surface: "api", title: "RFC-valid loopback DNS aliases (localtest.me, sslip.io IPv4/IPv6) blocked 422" },
     run: async (ctx) => {
-      if (!ctx.network.dnsAvailable) {
-        const res = await postScan(ctx.mainApi.url, "localtest.me");
-        assert([400, 422].includes(res.status), `Expected 400/422, got ${res.status}`);
-        assertEqual(ctx.mocks.canary.hits, 0, "Canary hits");
-        return "Air-gapped: blocked with 0 canary hits";
-      }
-      for (const domain of ["localtest.me", "--1.sslip.io"]) {
+      requireDns(ctx, "T1-F04-02 loopback DNS alias resolution");
+      const aliases = ["localtest.me", "127-0-0-1.sslip.io", "0-0-0-0-0-0-0-1.sslip.io"];
+      for (const domain of aliases) {
         const res = await postScan(ctx.mainApi.url, domain);
-        assertErrorCode(res.status, res.json, [422], ["SSRF_BLOCKED", "DNS_RESOLUTION_FAILED"], `SSRF DNS alias ${domain}`);
+        assertErrorCode(res.status, res.json, [422], ["SSRF_BLOCKED"], `SSRF DNS alias ${domain}`);
       }
       assertEqual(ctx.mocks.canary.hits, 0, "Canary hits must be 0");
-      return "Blocked localtest.me and --1.sslip.io (0 canary hits)";
+      return `Blocked ${aliases.join(", ")} with 422 SSRF_BLOCKED (0 canary hits)`;
     },
   },
   {
@@ -330,7 +325,7 @@ const TIER1_CASES: ApiSuiteCase[] = [
       }
       assertEqual(ctx.mocks.canary.hits, 0, "Canary hits must be 0");
       const pub = await postScan(ctx.mainApi.url, "iana.org");
-      assertScanSuccessOrAirgapped(ctx, pub, "iana.org");
+      assertScanSuccessOrOfflineDns422(ctx, pub, "iana.org");
       return "Blocked URL-form SSRF & allowed public iana.org redirect";
     },
   },
@@ -343,7 +338,7 @@ const TIER1_CASES: ApiSuiteCase[] = [
         subdomains: ["api.example.com", "www.example.com", "mail.example.com"],
       });
       const res = await postScan(ctx.mainApi.url, "example.com");
-      if (!assertScanSuccessOrAirgapped(ctx, res, "example.com")) return "Air-gapped DNS skip";
+      assertScanSuccessOrSkip(ctx, res, "example.com");
       assertDeepEqual(
         res.json.crt.subdomains,
         ["api.example.com", "mail.example.com", "www.example.com"],
@@ -360,7 +355,7 @@ const TIER1_CASES: ApiSuiteCase[] = [
         subdomains: ["*.api.example.com", "*.example.com"],
       });
       const res = await postScan(ctx.mainApi.url, "example.com");
-      if (!assertScanSuccessOrAirgapped(ctx, res, "example.com")) return "Air-gapped DNS skip";
+      assertScanSuccessOrSkip(ctx, res, "example.com");
       for (const s of res.json.crt.subdomains) {
         assert(!s.includes("*"), `Wildcard leaked: ${s}`);
       }
@@ -379,7 +374,7 @@ const TIER1_CASES: ApiSuiteCase[] = [
         ],
       });
       const res = await postScan(ctx.mainApi.url, "example.com");
-      if (!assertScanSuccessOrAirgapped(ctx, res, "example.com")) return "Air-gapped DNS skip";
+      assertScanSuccessOrSkip(ctx, res, "example.com");
       assertDeepEqual(res.json.crt.subdomains, ["api.example.com", "www.example.com"], "Deduplicated multiline CT");
       assertEqual(res.json.crt.total, 2, "CT total");
       return "Split multiline name_value and deduplicated";
@@ -392,7 +387,7 @@ const TIER1_CASES: ApiSuiteCase[] = [
         subdomains: ["ZEBRA.example.com", "Alpha.example.com", "beta.example.com"],
       });
       const res = await postScan(ctx.mainApi.url, "example.com");
-      if (!assertScanSuccessOrAirgapped(ctx, res, "example.com")) return "Air-gapped DNS skip";
+      assertScanSuccessOrSkip(ctx, res, "example.com");
       assertDeepEqual(
         res.json.crt.subdomains,
         ["alpha.example.com", "beta.example.com", "zebra.example.com"],
@@ -406,7 +401,7 @@ const TIER1_CASES: ApiSuiteCase[] = [
     run: async (ctx) => {
       ctx.mocks.crt.setState({ mode: "empty" });
       const res = await postScan(ctx.mainApi.url, "example.com");
-      if (!assertScanSuccessOrAirgapped(ctx, res, "example.com")) return "Air-gapped DNS skip";
+      assertScanSuccessOrSkip(ctx, res, "example.com");
       assertDeepEqual(res.json.crt.subdomains, [], "Empty CT subdomains");
       assertEqual(res.json.crt.total, 0, "Empty CT total");
       const ctWarnings = res.json.warnings.filter((w) => /crt|cert/i.test(w));
@@ -420,7 +415,7 @@ const TIER1_CASES: ApiSuiteCase[] = [
     meta: { id: "T1-F06-01", tier: 1, features: ["F6"], surface: "api", title: "DNS scanner populates A, AAAA, MX, NS, and TXT records" },
     run: async (ctx) => {
       const res = await postScan(ctx.mainApi.url, "example.com");
-      if (!assertScanSuccessOrAirgapped(ctx, res, "example.com")) return "Air-gapped DNS skip";
+      assertScanSuccessOrSkip(ctx, res, "example.com");
       assert(res.json.dns.a.length > 0, "Expected non-empty dns.a");
       assert(res.json.dns.ns.length > 0, "Expected non-empty dns.ns");
       assert(res.json.dns.txt.length > 0, "Expected non-empty dns.txt");
@@ -432,7 +427,7 @@ const TIER1_CASES: ApiSuiteCase[] = [
     meta: { id: "T1-F06-02", tier: 1, features: ["F6"], surface: "api", title: "DNS scanner parses strict SPF and reject DMARC on example.com" },
     run: async (ctx) => {
       const res = await postScan(ctx.mainApi.url, "example.com");
-      if (!assertScanSuccessOrAirgapped(ctx, res, "example.com")) return "Air-gapped DNS skip";
+      assertScanSuccessOrSkip(ctx, res, "example.com");
       assertEqual(res.json.dns.spf.present, true, "example.com SPF present");
       assertEqual(res.json.dns.spf.policy, "strict", "example.com SPF policy");
       assert(res.json.dns.spf.detail.length > 0, "SPF detail non-empty");
@@ -445,7 +440,7 @@ const TIER1_CASES: ApiSuiteCase[] = [
   {
     meta: { id: "T1-F06-03", tier: 1, features: ["F6"], surface: "api", title: "DOH_API_URL fallback recovers strict SPF on large-TXT domain" },
     run: async (ctx) => {
-      if (!ctx.network.dnsAvailable) return "Air-gapped DNS skip";
+      requireDns(ctx, "T1-F06-03 DoH strict SPF fallback");
       ctx.mocks.doh.setState({ mode: "strict", resetCalls: true });
       const res = await postScan(ctx.mainApi.url, "cloudflare.com");
       assertEqual(res.status, 200, `cloudflare.com scan failed: ${res.text}`);
@@ -459,7 +454,7 @@ const TIER1_CASES: ApiSuiteCase[] = [
   {
     meta: { id: "T1-F06-04", tier: 1, features: ["F6"], surface: "api", title: "DNS audit classifies softfail SPF and p=none DMARC on iana.org" },
     run: async (ctx) => {
-      if (!ctx.network.dnsAvailable) return "Air-gapped DNS skip";
+      requireDns(ctx, "T1-F06-04 softfail SPF and p=none DMARC");
       ctx.mocks.doh.setState({ mode: "softfail", dmarcRecord: '"v=DMARC1; p=none;"' });
       const res = await postScan(ctx.mainApi.url, "iana.org");
       assertEqual(res.status, 200, `iana.org scan failed: ${res.text}`);
@@ -476,7 +471,7 @@ const TIER1_CASES: ApiSuiteCase[] = [
   {
     meta: { id: "T1-F06-05", tier: 1, features: ["F6"], surface: "api", title: "DNS audit parses uppercase and split-quote TXT SPF record via DoH" },
     run: async (ctx) => {
-      if (!ctx.network.dnsAvailable) return "Air-gapped DNS skip";
+      requireDns(ctx, "T1-F06-05 split-quote uppercase SPF via DoH");
       ctx.mocks.doh.setState({ mode: "split_case", resetCalls: true });
       const res = await postScan(ctx.mainApi.url, "cloudflare.com");
       assertEqual(res.status, 200, `cloudflare.com scan failed: ${res.text}`);
@@ -490,7 +485,7 @@ const TIER1_CASES: ApiSuiteCase[] = [
     meta: { id: "T1-F06-06", tier: 1, features: ["F6"], surface: "api", title: "DNS audit reports missing SPF and DMARC on www.example.com" },
     run: async (ctx) => {
       const res = await postScan(ctx.mainApi.url, "www.example.com");
-      if (!assertScanSuccessOrAirgapped(ctx, res, "www.example.com")) return "Air-gapped DNS skip";
+      assertScanSuccessOrSkip(ctx, res, "www.example.com");
       assertEqual(res.json.dns.spf.present, false, "www.example.com SPF present");
       assertEqual(res.json.dns.spf.record, null, "www.example.com SPF record");
       assertEqual(res.json.dns.spf.policy, "missing", "www.example.com SPF policy");
@@ -505,56 +500,56 @@ const TIER1_CASES: ApiSuiteCase[] = [
   {
     meta: { id: "T1-F07-01", tier: 1, features: ["F7"], surface: "api", title: "HTTP scanner inspects 6 security headers including Referrer-Policy" },
     run: async (ctx) => {
+      requireHttps(ctx, "T1-F07-01 HTTP 6-header inspection");
       const res = await postScan(ctx.mainApi.url, "example.com");
-      if (!assertScanSuccessOrAirgapped(ctx, res, "example.com")) return "Air-gapped DNS skip";
+      assertScanSuccessOrSkip(ctx, res, "example.com");
       assert(res.json.http.url.startsWith("https://example.com"), `Unexpected url ${res.json.http.url}`);
       const names = res.json.http.headers.map((h) => h.name.toLowerCase());
       for (const expected of EXPECTED_SECURITY_HEADERS) {
         assert(names.includes(expected), `Missing header audit entry for ${expected}`);
       }
-      if (ctx.network.httpsAvailable && res.json.http.statusCode !== null) {
-        assertEqual(res.json.http.statusCode, 200, "example.com HTTP status");
-      }
+      assertEqual(res.json.http.statusCode, 200, "example.com HTTP status");
       return `HTTP status=${String(res.json.http.statusCode)}, 6 headers verified`;
     },
   },
   {
     meta: { id: "T1-F07-02", tier: 1, features: ["F7"], surface: "api", title: "HTTP scanner follows public 301 redirect chain on iana.org" },
     run: async (ctx) => {
+      requireHttps(ctx, "T1-F07-02 iana.org HTTP redirect chain");
       ctx.mocks.doh.setState({ mode: "strict" });
       const res = await postScan(ctx.mainApi.url, "iana.org");
-      if (!assertScanSuccessOrAirgapped(ctx, res, "iana.org")) return "Air-gapped DNS skip";
-      if (res.json.http.statusCode !== null) {
-        assertEqual(res.json.http.statusCode, 200, "iana.org post-redirect statusCode");
-        assert(res.json.http.missingCount <= 2, `Expected iana.org to have most security headers, missingCount=${res.json.http.missingCount}`);
-      }
+      assertScanSuccessOrSkip(ctx, res, "iana.org");
+      assertEqual(res.json.http.statusCode, 200, "iana.org post-redirect statusCode");
+      assert(res.json.http.missingCount <= 2, `Expected iana.org to have most security headers, missingCount=${res.json.http.missingCount}`);
       return `iana.org redirect resolved status=${String(res.json.http.statusCode)} missingCount=${res.json.http.missingCount}`;
     },
   },
   {
     meta: { id: "T1-F07-03", tier: 1, features: ["F7"], surface: "api", title: "HTTP scanner captures exposed Server header and null X-Powered-By" },
     run: async (ctx) => {
+      requireHttps(ctx, "T1-F07-03 exposedStack header capture");
       const res = await postScan(ctx.mainApi.url, "example.com");
-      if (!assertScanSuccessOrAirgapped(ctx, res, "example.com")) return "Air-gapped DNS skip";
-      if (res.json.http.statusCode === 200) {
-        assert(
-          typeof res.json.http.exposedStack.server === "string" &&
-            res.json.http.exposedStack.server.length > 0,
-          `Expected non-null server header on example.com, got ${String(res.json.http.exposedStack.server)}`
-        );
-        assertEqual(res.json.http.exposedStack.poweredBy, null, "example.com poweredBy");
-      }
+      assertScanSuccessOrSkip(ctx, res, "example.com");
+      assertEqual(res.json.http.statusCode, 200, "example.com HTTP status");
+      assert(
+        typeof res.json.http.exposedStack.server === "string" &&
+          res.json.http.exposedStack.server.length > 0,
+        `Expected non-null server header on example.com, got ${String(res.json.http.exposedStack.server)}`
+      );
+      assertEqual(res.json.http.exposedStack.poweredBy, null, "example.com poweredBy");
       return `exposedStack=${JSON.stringify(res.json.http.exposedStack)}`;
     },
   },
   {
     meta: { id: "T1-F07-04", tier: 1, features: ["F7"], surface: "api", title: "HTTP scanner returns normalized 6-header structure across domains" },
     run: async (ctx) => {
+      requireHttps(ctx, "T1-F07-04 normalized 6-header structure");
       const r1 = await postScan(ctx.mainApi.url, "example.com");
-      if (!assertScanSuccessOrAirgapped(ctx, r1, "example.com")) return "Air-gapped DNS skip";
+      assertScanSuccessOrSkip(ctx, r1, "example.com");
       const r2 = await postScan(ctx.mainApi.url, "iana.org");
-      if (!assertScanSuccessOrAirgapped(ctx, r2, "iana.org")) return "Air-gapped DNS skip";
+      assertScanSuccessOrSkip(ctx, r2, "iana.org");
       for (const report of [r1.json, r2.json]) {
+        assertEqual(report.http.statusCode, 200, `${report.domain} HTTP status`);
         assertEqual(report.http.headers.length, 6, "Must return 6 security headers");
         const set = new Set(report.http.headers.map((h) => h.name.toLowerCase()));
         assertDeepEqual(
@@ -567,16 +562,18 @@ const TIER1_CASES: ApiSuiteCase[] = [
     },
   },
   {
-    meta: { id: "T1-F07-05", tier: 1, features: ["F7"], surface: "api", title: "HTTP scanner audits github.com large CSP and Referrer-Policy" },
+    meta: { id: "T1-F07-05", tier: 1, features: ["F7"], surface: "api", title: "HTTP scanner audits mozilla.org large CSP and Referrer-Policy" },
     run: async (ctx) => {
-      const res = await postScan(ctx.mainApi.url, "github.com");
-      if (!assertScanSuccessOrAirgapped(ctx, res, "github.com")) return "Air-gapped DNS skip";
-      assertEqual(res.json.http.headers.length, 6, "github.com header count");
-      if (res.json.http.statusCode === 200) {
-        const ref = res.json.http.headers.find((h) => h.name.toLowerCase() === "referrer-policy");
-        assert(ref?.present === true && typeof ref.value === "string" && ref.value.length > 0, "github.com referrer-policy expected present");
-      }
-      return `github.com status=${String(res.json.http.statusCode)} missingCount=${res.json.http.missingCount}`;
+      requireHttps(ctx, "T1-F07-05 mozilla.org large CSP and Referrer-Policy");
+      const res = await postScan(ctx.mainApi.url, "mozilla.org");
+      assertScanSuccessOrSkip(ctx, res, "mozilla.org");
+      assertEqual(res.json.http.statusCode, 200, "mozilla.org HTTP status");
+      assertEqual(res.json.http.headers.length, 6, "mozilla.org header count");
+      const ref = res.json.http.headers.find((h) => h.name.toLowerCase() === "referrer-policy");
+      const csp = res.json.http.headers.find((h) => h.name.toLowerCase() === "content-security-policy");
+      assert(ref?.present === true && typeof ref.value === "string" && ref.value.length > 0, "mozilla.org referrer-policy expected present");
+      assert(csp?.present === true && typeof csp.value === "string" && csp.value.length >= 500, "mozilla.org CSP >= 500 bytes expected");
+      return `mozilla.org status=${String(res.json.http.statusCode)} cspLen=${csp.value.length} missingCount=${res.json.http.missingCount}`;
     },
   },
 
@@ -584,11 +581,14 @@ const TIER1_CASES: ApiSuiteCase[] = [
   {
     meta: { id: "T1-F08-01", tier: 1, features: ["F8"], surface: "api", title: "Well-hardened domain scores strictly lower than unhardened domain" },
     run: async (ctx) => {
+      requireHttps(ctx, "T1-F08-01 hardened vs unhardened scoring");
       ctx.mocks.doh.setState({ mode: "strict" });
       const iana = await postScan(ctx.mainApi.url, "iana.org");
-      if (!assertScanSuccessOrAirgapped(ctx, iana, "iana.org")) return "Air-gapped DNS skip";
+      assertScanSuccessOrSkip(ctx, iana, "iana.org");
       const www = await postScan(ctx.mainApi.url, "www.example.com");
-      if (!assertScanSuccessOrAirgapped(ctx, www, "www.example.com")) return "Air-gapped DNS skip";
+      assertScanSuccessOrSkip(ctx, www, "www.example.com");
+      assertEqual(iana.json.http.statusCode, 200, "iana.org HTTP status");
+      assertEqual(www.json.http.statusCode, 200, "www.example.com HTTP status");
       assert(
         iana.json.riskScore < www.json.riskScore,
         `Expected iana.org (${iana.json.riskScore}) < www.example.com (${www.json.riskScore})`
@@ -599,24 +599,22 @@ const TIER1_CASES: ApiSuiteCase[] = [
   {
     meta: { id: "T1-F08-02", tier: 1, features: ["F8"], surface: "api", title: "Missing SPF/DMARC plus missing HTTP headers yields high/critical score" },
     run: async (ctx) => {
+      requireHttps(ctx, "T1-F08-02 missing SPF/DMARC and headers scoring");
       const res = await postScan(ctx.mainApi.url, "www.example.com");
-      if (!assertScanSuccessOrAirgapped(ctx, res, "www.example.com")) return "Air-gapped DNS skip";
-      if (res.json.http.statusCode !== null) {
-        assert(res.json.riskScore >= 70, `Expected high/critical riskScore >= 70, got ${res.json.riskScore}`);
-        assert(
-          res.json.riskLevel === "high" || res.json.riskLevel === "critical",
-          `Expected high/critical riskLevel, got ${res.json.riskLevel}`
-        );
-      } else {
-        assert(res.json.riskScore >= 30, `Expected email risk >= 30 even if HTTP null, got ${res.json.riskScore}`);
-      }
+      assertScanSuccessOrSkip(ctx, res, "www.example.com");
+      assertEqual(res.json.http.statusCode, 200, "www.example.com HTTP status");
+      assert(res.json.riskScore >= 70, `Expected high/critical riskScore >= 70, got ${res.json.riskScore}`);
+      assert(
+        res.json.riskLevel === "high" || res.json.riskLevel === "critical",
+        `Expected high/critical riskLevel, got ${res.json.riskLevel}`
+      );
       return `www.example.com score=${res.json.riskScore} (${res.json.riskLevel})`;
     },
   },
   {
     meta: { id: "T1-F08-03", tier: 1, features: ["F8"], surface: "api", title: "Email bucket isolation via DoH SPF strict vs permissive (+all)" },
     run: async (ctx) => {
-      if (!ctx.network.dnsAvailable) return "Air-gapped DNS skip";
+      requireDns(ctx, "T1-F08-03 email SPF strict vs permissive");
       ctx.mocks.doh.setState({ mode: "strict" });
       const strictRes = await postScan(ctx.mainApi.url, "cloudflare.com");
       assertEqual(strictRes.status, 200, "strict cloudflare.com");
@@ -633,49 +631,60 @@ const TIER1_CASES: ApiSuiteCase[] = [
     },
   },
   {
-    meta: { id: "T1-F08-04", tier: 1, features: ["F8"], surface: "api", title: "HTTP header penalty increases riskScore across missingCount=1 vs 6" },
+    meta: { id: "T1-F08-04", tier: 1, features: ["F8"], surface: "api", title: "HTTP header penalty isolates risk delta across missingCount=0 vs 6 (cloudflare.com vs example.com)" },
     run: async (ctx) => {
+      requireHttps(ctx, "T1-F08-04 HTTP header penalty isolation");
       ctx.mocks.doh.setState({ mode: "strict" });
-      const iana = await postScan(ctx.mainApi.url, "iana.org");
-      if (!assertScanSuccessOrAirgapped(ctx, iana, "iana.org")) return "Air-gapped DNS skip";
+      const cf = await postScan(ctx.mainApi.url, "cloudflare.com");
+      assertScanSuccessOrSkip(ctx, cf, "cloudflare.com");
       const ex = await postScan(ctx.mainApi.url, "example.com");
-      if (!assertScanSuccessOrAirgapped(ctx, ex, "example.com")) return "Air-gapped DNS skip";
-      if (iana.json.http.statusCode !== null && ex.json.http.statusCode !== null) {
-        assert(
-          ex.json.riskScore > iana.json.riskScore,
-          `Expected example.com (6 missing headers, ${ex.json.riskScore}) > iana.org (${iana.json.riskScore})`
-        );
-      }
-      return `iana.org=${iana.json.riskScore} vs example.com=${ex.json.riskScore}`;
+      assertScanSuccessOrSkip(ctx, ex, "example.com");
+      assertEqual(cf.json.http.statusCode, 200, "cloudflare.com HTTP status");
+      assertEqual(ex.json.http.statusCode, 200, "example.com HTTP status");
+      assertEqual(cf.json.http.missingCount, 0, "cloudflare.com missingCount");
+      assertEqual(ex.json.http.missingCount, 6, "example.com missingCount");
+      const delta = ex.json.riskScore - cf.json.riskScore;
+      assert(delta > 0 && delta <= 45, `Expected HTTP header risk delta in (0, 45], got ${delta}`);
+      return `cloudflare(0 missing)=${cf.json.riskScore} vs example(6 missing)=${ex.json.riskScore} (delta=+${delta})`;
     },
   },
   {
-    meta: { id: "T1-F08-05", tier: 1, features: ["F8"], surface: "api", title: "Exposed stack contributes bounded risk and Analyze accepts 0/100 scores" },
+    meta: { id: "T1-F08-05", tier: 1, features: ["F8"], surface: "api", title: "Exposed stack (Server / X-Powered-By) contributes bounded risk <= 15 on hardened target" },
     run: async (ctx) => {
-      const clean = makeValidScanReportFixture({ riskScore: 0, riskLevel: "low" });
-      const r0 = await postAnalyze(ctx.mainApi.url, clean);
-      assertEqual(r0.status, 200, "Analyze clean score=0");
-      const maxRisk = makeValidScanReportFixture({
-        riskScore: 100,
-        riskLevel: "critical",
-        http: {
-          ...clean.http,
-          exposedStack: { server: "Apache/2.4", poweredBy: "PHP/8.1" },
-          missingCount: 6,
-        },
-      });
-      const r100 = await postAnalyze(ctx.mainApi.url, maxRisk);
-      assertEqual(r100.status, 200, "Analyze max score=100");
-      return "Verified 0..100 score boundary & exposedStack acceptance";
+      requireHttps(ctx, "T1-F08-05 exposed stack scoring");
+      ctx.mocks.doh.setState({ mode: "strict" });
+      const cf = await postScan(ctx.mainApi.url, "cloudflare.com");
+      assertScanSuccessOrSkip(ctx, cf, "cloudflare.com");
+      assertEqual(cf.json.http.statusCode, 200, "cloudflare.com HTTP status");
+      assertEqual(cf.json.http.missingCount, 0, "cloudflare.com missingCount");
+      assert(
+        typeof cf.json.http.exposedStack.server === "string" && cf.json.http.exposedStack.server.length > 0,
+        `Expected exposed Server header on cloudflare.com, got ${String(cf.json.http.exposedStack.server)}`
+      );
+      assert(cf.json.riskScore > 0 && cf.json.riskScore <= 15, `Expected Server-only riskScore in (0, 15], got ${cf.json.riskScore}`);
+      assertEqual(cf.json.riskLevel, "low", "cloudflare.com riskLevel");
+
+      const node = await postScan(ctx.mainApi.url, "nodejs.org");
+      assertScanSuccessOrSkip(ctx, node, "nodejs.org");
+      assertEqual(node.json.http.statusCode, 200, "nodejs.org HTTP status");
+      assert(
+        node.json.http.exposedStack.server !== null && node.json.http.exposedStack.poweredBy !== null,
+        `Expected Server and X-Powered-By on nodejs.org, got ${JSON.stringify(node.json.http.exposedStack)}`
+      );
+      assert(
+        node.json.riskScore > cf.json.riskScore,
+        `Expected nodejs.org (${node.json.riskScore}) > cloudflare.com (${cf.json.riskScore})`
+      );
+      return `cloudflare=${cf.json.riskScore} (Server=${cf.json.http.exposedStack.server}) < nodejs=${node.json.riskScore} (poweredBy=${node.json.http.exposedStack.poweredBy})`;
     },
   },
   {
     meta: { id: "T1-F08-06", tier: 1, features: ["F8"], surface: "api", title: "Consecutive scans on same target yield deterministic identical riskScore" },
     run: async (ctx) => {
       const a = await postScan(ctx.mainApi.url, "example.com");
-      if (!assertScanSuccessOrAirgapped(ctx, a, "example.com")) return "Air-gapped DNS skip";
+      assertScanSuccessOrSkip(ctx, a, "example.com");
       const b = await postScan(ctx.mainApi.url, "example.com");
-      if (!assertScanSuccessOrAirgapped(ctx, b, "example.com")) return "Air-gapped DNS skip";
+      assertScanSuccessOrSkip(ctx, b, "example.com");
       assertEqual(a.json.riskScore, b.json.riskScore, "Deterministic riskScore");
       assertEqual(a.json.riskLevel, b.json.riskLevel, "Deterministic riskLevel");
       return `Repeated scan score=${a.json.riskScore} (${a.json.riskLevel}) deterministic`;
@@ -687,7 +696,7 @@ const TIER1_CASES: ApiSuiteCase[] = [
     meta: { id: "T1-F09-01", tier: 1, features: ["F9"], surface: "api", title: "Scan persists to SQLite and retrieves identically via /api/history/:id" },
     run: async (ctx) => {
       const s = await postScan(ctx.mainApi.url, "example.com");
-      if (!assertScanSuccessOrAirgapped(ctx, s, "example.com")) return "Air-gapped DNS skip";
+      assertScanSuccessOrSkip(ctx, s, "example.com");
       const fetched = await httpJson(`${ctx.mainApi.url}/api/history/${s.json.id}`);
       assertEqual(fetched.status, 200, "GET /api/history/:id");
       assertScanReport(fetched.json, { requireId: true });
@@ -700,7 +709,7 @@ const TIER1_CASES: ApiSuiteCase[] = [
   {
     meta: { id: "T1-F09-02", tier: 1, features: ["F9"], surface: "api", title: "History returns scans newest-first and honors limit parameter" },
     run: async (ctx) => {
-      if (!ctx.network.dnsAvailable) return "Air-gapped DNS skip";
+      requireDns(ctx, "T1-F09-02 history ordering");
       const s1 = await postScan(ctx.mainApi.url, "example.com");
       assertEqual(s1.status, 200, "Scan 1");
       const s2 = await postScan(ctx.mainApi.url, "example.org");
@@ -721,7 +730,7 @@ const TIER1_CASES: ApiSuiteCase[] = [
   {
     meta: { id: "T1-F09-03", tier: 1, features: ["F9"], surface: "api", title: "Mutated MockCrtServer populates inline report.diff and /api/history/diff" },
     run: async (ctx) => {
-      if (!ctx.network.dnsAvailable) return "Air-gapped DNS skip";
+      requireDns(ctx, "T1-F09-03 inline and endpoint diff");
       ctx.mocks.crt.setState({ subdomains: ["api.example.com", "www.example.com"] });
       const r1 = await postScan(ctx.mainApi.url, "example.com");
       assertEqual(r1.status, 200, "Scan 1");
@@ -747,7 +756,7 @@ const TIER1_CASES: ApiSuiteCase[] = [
   {
     meta: { id: "T1-F09-04", tier: 1, features: ["F9"], surface: "api", title: "File-backed SQLite database persists across API server restart" },
     run: async (ctx) => {
-      if (!ctx.network.dnsAvailable) return "Air-gapped DNS skip";
+      requireDns(ctx, "T1-F09-04 file-backed SQLite restart persistence");
       const { createTempDbDir } = await import("../harness/tempdb.ts");
       const tmp = createTempDbDir("sa-restart-");
       try {
@@ -805,12 +814,11 @@ const TIER1_CASES: ApiSuiteCase[] = [
         const initHist = await httpJson(`${memApi.url}/api/history`);
         assertEqual(initHist.status, 200, "Initial :memory: history");
         assertEqual(assertHistoryListPayload(initHist.json).length, 0, "Expected 0 initial scans");
-        if (ctx.network.dnsAvailable) {
-          const scan = await postScan(memApi.url, "example.com");
-          assertEqual(scan.status, 200, "Scan in :memory: DB");
-          const after = await httpJson(`${memApi.url}/api/history`);
-          assertEqual(assertHistoryListPayload(after.json).length, 1, "Expected 1 scan in :memory: DB");
-        }
+        requireDns(ctx, "T1-F09-05 :memory: ephemeral scan storage");
+        const scan = await postScan(memApi.url, "example.com");
+        assertEqual(scan.status, 200, "Scan in :memory: DB");
+        const after = await httpJson(`${memApi.url}/api/history`);
+        assertEqual(assertHistoryListPayload(after.json).length, 1, "Expected 1 scan in :memory: DB");
       } finally {
         await memApi.stop();
       }
@@ -820,7 +828,7 @@ const TIER1_CASES: ApiSuiteCase[] = [
   {
     meta: { id: "T1-F09-06", tier: 1, features: ["F9"], surface: "api", title: "Multi-scan history diff compares arbitrary older vs newer scan IDs" },
     run: async (ctx) => {
-      if (!ctx.network.dnsAvailable) return "Air-gapped DNS skip";
+      requireDns(ctx, "T1-F09-06 multi-scan history diff");
       ctx.mocks.crt.setState({ subdomains: ["a.example.com", "b.example.com"] });
       const s1 = await postScan(ctx.mainApi.url, "example.com");
       assertEqual(s1.status, 200, "Scan 1");
@@ -1015,26 +1023,35 @@ const TIER1_CASES: ApiSuiteCase[] = [
     },
   },
   {
-    meta: { id: "T1-F11-04", tier: 1, features: ["F11"], surface: "api", title: "Rate limit middleware emits standard quota headers within allowance" },
+    meta: { id: "T1-F11-04", tier: 1, features: ["F11"], surface: "api", title: "Rate limit honors configured RATE_LIMIT_MAX quota before returning 429 RATE_LIMITED" },
     run: async (ctx) => {
       const rlApi = await spawnApiServer({
         llmApiUrl: ctx.mocks.llm.url,
         llmApiKey: "rl-key",
-        rateLimitMax: 5,
-        rateLimitWindowMs: 10_000,
+        rateLimitMax: 3,
+        rateLimitWindowMs: 30_000,
       });
       try {
-        const res = await postAnalyze(rlApi.url, makeValidScanReportFixture());
-        assertEqual(res.status, 200, "Request within rate limit");
-        const hasHeader =
-          res.headers.has("x-ratelimit-limit") ||
-          res.headers.has("ratelimit-limit") ||
-          res.headers.has("x-ratelimit-remaining");
-        assert(hasHeader, "Expected rate-limit response header(s)");
+        const rep = makeValidScanReportFixture();
+        for (let i = 1; i <= 3; i++) {
+          const res = await postAnalyze(rlApi.url, rep);
+          assertEqual(res.status, 200, `Request ${i}/3 within RATE_LIMIT_MAX=3`);
+          const limitHdr = res.headers.get("x-ratelimit-limit") ?? res.headers.get("ratelimit-limit");
+          if (limitHdr !== null) {
+            const parsed = Number(limitHdr);
+            assert(Number.isInteger(parsed) && parsed >= 3, `Invalid optional rate-limit limit header: ${limitHdr}`);
+          }
+        }
+        const r4 = await postAnalyze(rlApi.url, rep);
+        assertErrorCode(r4.status, r4.json, [429], ["RATE_LIMITED"], "4th request exceeds RATE_LIMIT_MAX=3");
+        const body = r4.json as { retryAfter?: number };
+        assert(typeof body.retryAfter === "number" && body.retryAfter >= 1, "retryAfter >= 1");
+        const retryHdr = Number(r4.headers.get("retry-after"));
+        assert(!Number.isNaN(retryHdr) && retryHdr >= 1, `Invalid Retry-After header: ${r4.headers.get("retry-after")}`);
       } finally {
         await rlApi.stop();
       }
-      return "Rate-limit headers verified within quota";
+      return "RATE_LIMIT_MAX=3 allowed 3 requests and returned 429 RATE_LIMITED on 4th";
     },
   },
   {

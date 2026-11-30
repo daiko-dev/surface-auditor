@@ -15,11 +15,13 @@ import {
 import { REPO_ROOT, runCli, spawnApiServer, spawnWebServer } from "../harness/servers.ts";
 import type { E2ETestMeta, E2ETestResult, ScanReportShape } from "../harness/types.ts";
 import {
-  assertScanSuccessOrAirgapped,
+  assertScanSuccessOrSkip,
   httpJson,
   isAllowedUntrackedDoc,
   postAnalyze,
   postScan,
+  requireDns,
+  requireHttps,
   runCases,
   type ApiSuiteCase,
 } from "./helpers.ts";
@@ -34,7 +36,7 @@ const TIER3_CASES: ApiSuiteCase[] = [
       title: "Full Scan -> SQLite History -> Mutated Scan -> Multi-Date Subdomain Diff lifecycle",
     },
     run: async (ctx) => {
-      if (!ctx.network.dnsAvailable) return "Air-gapped DNS skip";
+      requireDns(ctx, "T3-01 full scan-history-diff lifecycle");
       const api = await spawnApiServer({
         crtApiUrl: ctx.mocks.crt.url,
         dohApiUrl: ctx.mocks.doh.url,
@@ -85,7 +87,7 @@ const TIER3_CASES: ApiSuiteCase[] = [
       title: "Partial CT 502 degradation + crt_ok diff guard across 3 scans",
     },
     run: async (ctx) => {
-      if (!ctx.network.dnsAvailable) return "Air-gapped DNS skip";
+      requireDns(ctx, "T3-02 partial CT degradation and crt_ok diff guard");
       const api = await spawnApiServer({
         crtApiUrl: ctx.mocks.crt.url,
         dohApiUrl: ctx.mocks.doh.url,
@@ -139,7 +141,7 @@ const TIER3_CASES: ApiSuiteCase[] = [
     },
     run: async (ctx) => {
       const scanRes = await postScan(ctx.mainApi.url, "example.com");
-      if (!assertScanSuccessOrAirgapped(ctx, scanRes, "example.com")) return "Air-gapped DNS skip";
+      assertScanSuccessOrSkip(ctx, scanRes, "example.com");
       const report = scanRes.json;
 
       const emptyRes = await postAnalyze(ctx.noKeyApi.url, report);
@@ -172,7 +174,7 @@ const TIER3_CASES: ApiSuiteCase[] = [
     },
     run: async (ctx) => {
       const scanRes = await postScan(ctx.mainApi.url, "example.com");
-      if (!assertScanSuccessOrAirgapped(ctx, scanRes, "example.com")) return "Air-gapped DNS skip";
+      assertScanSuccessOrSkip(ctx, scanRes, "example.com");
       const report: ScanReportShape = {
         ...scanRes.json,
         crt: {
@@ -257,7 +259,7 @@ const TIER3_CASES: ApiSuiteCase[] = [
       title: "DoH fallback (+all) -> score -> SQLite history -> AI analysis pipeline",
     },
     run: async (ctx) => {
-      if (!ctx.network.dnsAvailable) return "Air-gapped DNS skip";
+      requireDns(ctx, "T3-06 DoH fallback -> score -> SQLite -> AI pipeline");
       ctx.mocks.doh.setState({ mode: "permissive", resetCalls: true });
       const scan = await postScan(ctx.mainApi.url, "cloudflare.com");
       assertEqual(scan.status, 200, "cloudflare.com scan");
@@ -326,16 +328,19 @@ const TIER3_CASES: ApiSuiteCase[] = [
         const h = await httpJson(`${web.url}/api/health`);
         assertEqual(h.status, 200, "Proxied /api/health");
         assertHealthPayload(h.json, true);
-        if (ctx.network.dnsAvailable) {
-          ctx.mocks.crt.setState({ subdomains: ["proxied.example.com"] });
-          const scan = await postScan(web.url, "example.com");
-          assertEqual(scan.status, 200, "Proxied POST /api/scan");
-          assertScanReport(scan.json, { requireId: true });
-          const hist = await httpJson(`${web.url}/api/history`);
-          assertEqual(hist.status, 200, "Proxied GET /api/history");
-          const list = assertHistoryListPayload(hist.json);
-          assertEqual(list.length, 1, "1 persisted scan through proxy");
-        }
+        const initHist = await httpJson(`${web.url}/api/history`);
+        assertEqual(initHist.status, 200, "Proxied initial /api/history");
+        assertEqual(assertHistoryListPayload(initHist.json).length, 0, "Initial proxied history empty");
+
+        requireDns(ctx, "T3-08 proxied POST /api/scan");
+        ctx.mocks.crt.setState({ subdomains: ["proxied.example.com"] });
+        const scan = await postScan(web.url, "example.com");
+        assertEqual(scan.status, 200, "Proxied POST /api/scan");
+        assertScanReport(scan.json, { requireId: true });
+        const hist = await httpJson(`${web.url}/api/history`);
+        assertEqual(hist.status, 200, "Proxied GET /api/history");
+        const list = assertHistoryListPayload(hist.json);
+        assertEqual(list.length, 1, "1 persisted scan through proxy");
       } finally {
         await web.stop();
         await api.stop();
@@ -352,16 +357,15 @@ const TIER3_CASES: ApiSuiteCase[] = [
       title: "Redirect chain + partial security headers + DMARC none + DoH fallback on iana.org",
     },
     run: async (ctx) => {
-      if (!ctx.network.dnsAvailable) return "Air-gapped DNS skip";
+      requireHttps(ctx, "T3-09 iana.org redirect, headers, DMARC none, DoH & SQLite");
       ctx.mocks.crt.setState({ subdomains: ["www.iana.org"] });
       ctx.mocks.doh.setState({ mode: "strict", dmarcRecord: '"v=DMARC1; p=none;"' });
       const scan = await postScan(ctx.mainApi.url, "iana.org");
       assertEqual(scan.status, 200, "iana.org scan");
       assertScanReport(scan.json, { requireId: true });
       assertEqual(scan.json.dns.dmarc.policy, "none", "iana.org DMARC none");
-      if (scan.json.http.statusCode === 200) {
-        assertEqual(scan.json.http.missingCount, 1, "iana.org missingCount === 1");
-      }
+      assertEqual(scan.json.http.statusCode, 200, "iana.org HTTP status");
+      assertEqual(scan.json.http.missingCount, 1, "iana.org missingCount === 1");
       const fetched = await httpJson(`${ctx.mainApi.url}/api/history/${scan.json.id}`);
       assertEqual(fetched.status, 200, "Persisted iana.org scan");
       assertDeepEqual(fetched.json, scan.json, "SQLite round-trip parity");
@@ -378,7 +382,7 @@ const TIER3_CASES: ApiSuiteCase[] = [
     },
     run: async (ctx) => {
       const scanRes = await postScan(ctx.mainApi.url, "example.com");
-      if (!assertScanSuccessOrAirgapped(ctx, scanRes, "example.com")) return "Air-gapped DNS skip";
+      assertScanSuccessOrSkip(ctx, scanRes, "example.com");
       const fromDb = await httpJson(`${ctx.mainApi.url}/api/history/${scanRes.json.id}`);
       assertEqual(fromDb.status, 200, "Fetch from SQLite");
       const analyzeRes = await postAnalyze(ctx.mainApi.url, fromDb.json);
@@ -425,7 +429,7 @@ const TIER3_CASES: ApiSuiteCase[] = [
       title: "Concurrent POST /api/scan storm under SQLite WAL produces zero SQLITE_BUSY",
     },
     run: async (ctx) => {
-      if (!ctx.network.dnsAvailable) return "Air-gapped DNS skip";
+      requireDns(ctx, "T3-12 concurrent SQLite WAL scans");
       const api = await spawnApiServer({
         crtApiUrl: ctx.mocks.crt.url,
         dohApiUrl: ctx.mocks.doh.url,

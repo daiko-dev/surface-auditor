@@ -218,17 +218,28 @@ async function runPythonUiTier(params: {
       );
     }
 
-    return report.results.map((r) => ({
-      id: r.id,
-      tier: Number(r.tier.replace("tier", "")) as TierId,
-      features: r.features,
-      surface: r.tier === "tier3" || r.tier === "tier4" ? "fullstack" : "ui",
-      title: r.title,
-      status: r.status,
-      durationMs: r.durationMs,
-      evidence: r.evidence,
-      error: r.error ?? null,
-    }));
+    if (res.exitCode !== 0 && !report.results.some((r) => r.status === "failed")) {
+      throw new Error(
+        `ui_runner.py exited ${res.exitCode} without failed results:\n${res.stdout}\n${res.stderr}`
+      );
+    }
+
+    return report.results.map((r) => {
+      if (r.status !== "passed" && r.status !== "failed" && r.status !== "skipped") {
+        throw new Error(`Invalid status ${String(r.status)} returned by ui_runner.py for ${r.id}`);
+      }
+      return {
+        id: r.id,
+        tier: Number(r.tier.replace("tier", "")) as TierId,
+        features: r.features,
+        surface: r.tier === "tier3" || r.tier === "tier4" ? "fullstack" : "ui",
+        title: r.title,
+        status: r.status,
+        durationMs: r.durationMs,
+        evidence: r.evidence,
+        error: r.error ?? null,
+      };
+    });
   } finally {
     rmSync(tempOutDir, { recursive: true, force: true });
   }
@@ -272,9 +283,7 @@ async function runTierExecution(tier: "1" | "2" | "3" | "4" | "all", jsonMode: b
     mainWeb = await spawnWebServer({ apiUrl: mainApi.url });
     handlesToStop.push(mainWeb);
 
-    // Ensure CORS on mainApi allows mainWeb origin too; restart mainApi with exact web origin?
-    // Wait: Vite /api proxy sends requests server-side from Vite host with Origin preserved or stripped,
-    // AND direct CORS tests spawn dedicated CORS API instances. Still, let's keep noKeyApi ready for T1/T2/T3/T4.
+    // Browser UI traffic uses Vite's same-origin /api proxy; CORS tests spawn isolated API servers.
     noKeyApi = await spawnApiServer({
       crtApiUrl: mocks.crt.url,
       dohApiUrl: mocks.doh.url,
@@ -295,7 +304,7 @@ async function runTierExecution(tier: "1" | "2" | "3" | "4" | "all", jsonMode: b
         llmApiUrl: mocks.llm.url,
         llmApiKey: "e2e-mock-secret-key",
         rateLimitMax: 2,
-        rateLimitWindowMs: 4000,
+        rateLimitWindowMs: 60_000,
       });
       handlesToStop.push(rateLimitApi);
 
@@ -411,6 +420,25 @@ async function runTierExecution(tier: "1" | "2" | "3" | "4" | "all", jsonMode: b
       console.log(
         `\nE2E Summary (tier=${tier}): total=${summary.total} passed=${passed} failed=${failed} skipped=${skipped}`
       );
+      const tierBreakdown = ([1, 2, 3, 4] as const)
+        .map((t) => {
+          const sub = allResults.filter((r) => r.tier === t);
+          if (sub.length === 0) return null;
+          const p = sub.filter((r) => r.status === "passed").length;
+          const s = sub.filter((r) => r.status === "skipped").length;
+          const f = sub.filter((r) => r.status === "failed").length;
+          return `T${t}=${p}/${sub.length}` + (s > 0 ? `(skip=${s})` : "") + (f > 0 ? `(fail=${f})` : "");
+        })
+        .filter((x): x is string => x !== null);
+      if (tierBreakdown.length > 0) {
+        console.log(`  By tier: ${tierBreakdown.join(" | ")}`);
+      }
+      if (skipped > 0) {
+        console.log("\nSkipped tests:");
+        for (const r of allResults.filter((x) => x.status === "skipped")) {
+          console.log(`  - ${r.id}: ${r.evidence ?? "skipped"}`);
+        }
+      }
       if (failed > 0) {
         console.log("\nFailed tests:");
         for (const r of allResults.filter((x) => x.status === "failed")) {
@@ -419,7 +447,7 @@ async function runTierExecution(tier: "1" | "2" | "3" | "4" | "all", jsonMode: b
       }
     }
 
-    return failed === 0 ? 0 : 1;
+    return failed === 0 && passed > 0 ? 0 : 1;
   } finally {
     for (const h of handlesToStop.reverse()) {
       try {
