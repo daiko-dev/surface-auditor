@@ -138,7 +138,7 @@ describe('db/history lazy init and file management', () => {
     expect(existsSync(`${nestedDb}-shm`)).toBe(false);
   });
 
-  it('waits across concurrent write locks using PRAGMA busy_timeout = 5000 instead of failing with SQLITE_BUSY', async () => {
+  it('waits across concurrent write locks using PRAGMA busy_timeout = 5000 instead of failing with a busy-lock error', async () => {
     const dir = makeTempDir('sa-busy-');
     const dbPath = join(dir, 'busy.sqlite');
     resetDbForTests(dbPath);

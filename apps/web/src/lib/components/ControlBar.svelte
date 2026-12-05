@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
+
 	interface Props {
 		domainValue?: string;
 		isLoading?: boolean;
@@ -14,6 +16,15 @@
 	}: Props = $props();
 
 	let validationError = $state<string | null>(null);
+	let hydrated = $state(false);
+	let inputEl: HTMLInputElement | undefined = $state(undefined);
+
+	onMount(() => {
+		if (inputEl && inputEl.value && !domainValue) {
+			domainValue = inputEl.value;
+		}
+		hydrated = true;
+	});
 
 	const PROTOCOL_RE = /^(?:https?:)?\/\//i;
 	const WHITESPACE_RE = /\s/;
@@ -99,7 +110,7 @@
 			</p>
 		</div>
 
-		<form class="mt-5" onsubmit={handleSubmit} novalidate>
+		<form class="mt-5" data-hydrated={hydrated ? 'true' : 'false'} onsubmit={handleSubmit} novalidate>
 			<div class="flex flex-col gap-3 sm:flex-row sm:items-end">
 				<div class="min-w-0 flex-1">
 					<label
@@ -109,6 +120,7 @@
 						Dominio objetivo
 					</label>
 					<input
+						bind:this={inputEl}
 						id="domain-input"
 						name="domain"
 						type="text"
