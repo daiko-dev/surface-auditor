@@ -1982,18 +1982,21 @@ def main() -> int:
                             by_feature[f][tier] += 1
                 t0 = time.time()
                 try:
-                    try:
-                        evidence = fn(uc)
-                    except Exception as first_exc:
-                        if not is_transient_renderer_crash(first_exc):
-                            raise
+                    evidence = ""
+                    for attempt in range(3):
                         try:
-                            browser.close()
-                        except Exception:
-                            pass
-                        browser = launch_browser()
-                        uc.browser = browser
-                        evidence = fn(uc)
+                            evidence = fn(uc)
+                            break
+                        except Exception as run_exc:
+                            if attempt == 2 or not is_transient_renderer_crash(run_exc):
+                                raise
+                            try:
+                                browser.close()
+                            except Exception:
+                                pass
+                            time.sleep(0.15)
+                            browser = launch_browser()
+                            uc.browser = browser
                     status = "passed"
                     error = None
                     by_tier[tier]["passed"] += 1

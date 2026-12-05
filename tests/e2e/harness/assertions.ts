@@ -308,8 +308,8 @@ export function assertScoringConsistency(report: ScanReportShape): void {
     http.exposedStack.poweredBy === null
   ) {
     assert(
-      riskScore <= 40,
-      `Unreachable HTTP without exposed stack must not inflate beyond email max 40 (got ${riskScore})`
+      riskScore <= 55,
+      `Unreachable HTTP without exposed stack must not inflate beyond email max 40 + unreachable penalty 15 (got ${riskScore})`
     );
   }
 }

@@ -11,6 +11,7 @@ import {
   assertScanReport,
   assertScoringConsistency,
   E2EAssertionError,
+  E2ESkipError,
   makeValidScanReportFixture,
 } from "../harness/assertions.ts";
 import { MockCrtServer, MockDohServer, MockLlmServer } from "../harness/mocks.ts";
@@ -923,19 +924,29 @@ const TIER2_CASES: ApiSuiteCase[] = [
     meta: { id: "T2-F08-05", tier: 2, features: ["F8"], surface: "api", title: "SPF policy risk increases monotonically strict <= softfail <= neutral <= permissive" },
     run: async (ctx) => {
       requireDns(ctx, "T2-F08-05 SPF policy monotonicity");
-      const scores: Record<string, number> = {};
-      for (const mode of ["strict", "softfail", "neutral", "permissive"] as const) {
-        ctx.mocks.doh.setState({ mode });
-        const res = await postScan(ctx.mainApi.url, "cloudflare.com");
-        assertEqual(res.status, 200, `cloudflare.com ${mode}`);
-        assertScanReport(res.json, { requireId: true });
-        scores[mode] = res.json.riskScore;
+      const candidates = ["cloudflare.com", "salesforce.com", "adobe.com"];
+      for (const targetDomain of candidates) {
+        const scores: Record<string, number> = {};
+        let allViaDoh = true;
+        for (const mode of ["strict", "softfail", "neutral", "permissive"] as const) {
+          ctx.mocks.doh.setState({ mode, resetCalls: true });
+          const res = await postScan(ctx.mainApi.url, targetDomain);
+          assertEqual(res.status, 200, `${targetDomain} ${mode}`);
+          assertScanReport(res.json, { requireId: true });
+          if (ctx.mocks.doh.calls.length === 0) {
+            allViaDoh = false;
+            break;
+          }
+          scores[mode] = res.json.riskScore;
+        }
+        if (!allViaDoh) continue;
+        assert(scores.strict <= scores.softfail, `strict (${scores.strict}) <= softfail (${scores.softfail})`);
+        assert(scores.softfail <= scores.neutral, `softfail (${scores.softfail}) <= neutral (${scores.neutral})`);
+        assert(scores.neutral <= scores.permissive, `neutral (${scores.neutral}) <= permissive (${scores.permissive})`);
+        assert(scores.permissive > scores.strict, `permissive (${scores.permissive}) > strict (${scores.strict})`);
+        return `SPF monotonic scores (${targetDomain}): ${JSON.stringify(scores)}`;
       }
-      assert(scores.strict <= scores.softfail, `strict (${scores.strict}) <= softfail (${scores.softfail})`);
-      assert(scores.softfail <= scores.neutral, `softfail (${scores.softfail}) <= neutral (${scores.neutral})`);
-      assert(scores.neutral <= scores.permissive, `neutral (${scores.neutral}) <= permissive (${scores.permissive})`);
-      assert(scores.permissive > scores.strict, `permissive (${scores.permissive}) > strict (${scores.strict})`);
-      return `SPF monotonic scores: ${JSON.stringify(scores)}`;
+      throw new E2ESkipError("OS DNS resolved all probe domains without DoH fallback");
     },
   },
   {
