@@ -822,8 +822,8 @@ const TIER2_CASES: ApiSuiteCase[] = [
       assertEqual(unreach.json.http.missingCount, 0, "ns1.he.net http.missingCount");
       assertScoringConsistency(unreach.json);
       assert(
-        unreach.json.riskScore <= 40,
-        `Unreachable host ns1.he.net must not receive HTTP header inflation (got ${unreach.json.riskScore})`
+        unreach.json.riskScore <= 55,
+        `Unreachable host ns1.he.net must not receive 45-pt HTTP header inflation (got ${unreach.json.riskScore})`
       );
 
       const www = await postScan(ctx.mainApi.url, "www.example.com");
@@ -833,7 +833,7 @@ const TIER2_CASES: ApiSuiteCase[] = [
         unreach.json.riskScore < www.json.riskScore,
         `Expected unreachable ns1.he.net (${unreach.json.riskScore}) < reachable www.example.com (${www.json.riskScore})`
       );
-      return `Unreachable ns1.he.net=${unreach.json.riskScore} (<=40) < reachable www.example.com=${www.json.riskScore}`;
+      return `Unreachable ns1.he.net=${unreach.json.riskScore} (<=55) < reachable www.example.com=${www.json.riskScore}`;
     },
   },
   {

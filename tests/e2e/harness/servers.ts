@@ -250,7 +250,7 @@ export async function spawnWebServer(options: WebServerOptions): Promise<WebServ
   // Never run Vite with --bun or bunx; bun --filter invokes ./node_modules/.bin/vite under Node.
   const child = spawn(
     "bun",
-    ["--filter", "web", "dev", "--", "--host", "127.0.0.1", "--port", String(port), "--strictPort"],
+    ["--filter", "web", "dev", "--", "--host", "127.0.0.1", "--port", String(port), "--strictPort", "--bypass-lock"],
     {
       cwd: REPO_ROOT,
       env,

@@ -208,7 +208,10 @@ async function runPythonUiTier(params: {
       "--json-out",
       jsonOut,
     ];
-    const res = await runCli("python3", cliArgs, { timeoutMs: 240_000 });
+    const res = await runCli("python3", cliArgs, {
+      env: { PYTHONDONTWRITEBYTECODE: "1" },
+      timeoutMs: 240_000,
+    });
     let report: UiRunnerJsonReport;
     try {
       report = JSON.parse(readFileSync(jsonOut, "utf8")) as UiRunnerJsonReport;

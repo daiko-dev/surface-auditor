@@ -167,7 +167,13 @@ def get_ai_generate_button(page: Any) -> Any:
     return page.get_by_role("button", name=re.compile(r"(generar|analizar|sintetizar).*(informe|reporte|ia)", re.I)).first
 
 
+def wait_for_hydration_if_marked(page: Any) -> None:
+    if page.locator("[data-hydrated]").count() > 0:
+        page.locator("[data-hydrated='true']").first.wait_for(state="attached", timeout=5000)
+
+
 def click_demo(page: Any) -> None:
+    wait_for_hydration_if_marked(page)
     btn = get_demo_button(page)
     btn.click()
     page.get_by_role("tablist").first.wait_for(state="visible", timeout=5000)
@@ -189,6 +195,7 @@ def mock_empty_history(page: Any) -> None:
 
 
 def submit_scan(page: Any, domain: str) -> None:
+    wait_for_hydration_if_marked(page)
     inp = get_domain_input(page)
     inp.fill(domain)
     get_scan_button(page).click()
@@ -1052,23 +1059,26 @@ def t2_f14_03(uc: UiTestContext) -> str:
     try:
         mock_empty_history(page)
         calls = 0
+        in_flight_state: dict[str, Any] = {}
 
         def slow_scan(route: Any) -> None:
             nonlocal calls
             calls += 1
-            time.sleep(0.8)
+            btn = get_scan_button(page)
+            in_flight_state["disabled"] = btn.is_disabled() or btn.get_attribute("aria-disabled") == "true"
+            in_flight_state["cursor"] = btn.evaluate("el => getComputedStyle(el).cursor")
+            # Attempt a second click via JS while in-flight to verify double-submit is blocked.
+            in_flight_state["second_click_blocked"] = btn.evaluate("el => { el.click(); return el.disabled; }")
             route_json(route, 200, make_scan_report("example.com"))
 
         page.route("**/api/scan", slow_scan)
         page.goto(uc.args.web_url, wait_until="networkidle")
         get_domain_input(page).fill("example.com")
-        btn = get_scan_button(page)
-        btn.click()
-        page.wait_for_timeout(100)
-        disabled = btn.is_disabled() or btn.get_attribute("aria-disabled") == "true"
-        assert disabled, "Scan button must be disabled while loading"
-        assert btn.evaluate("el => getComputedStyle(el).cursor") == "not-allowed"
+        get_scan_button(page).click()
         page.get_by_role("tablist").first.wait_for(state="visible", timeout=5000)
+        assert in_flight_state.get("disabled") is True, "Scan button must be disabled while loading"
+        assert in_flight_state.get("cursor") == "not-allowed", f"Expected cursor: not-allowed, got {in_flight_state.get('cursor')}"
+        assert in_flight_state.get("second_click_blocked") is True
         assert calls == 1, f"Expected single POST /api/scan, saw {calls}"
         trap.assert_clean()
         return "Double-submit blocked with disabled + cursor: not-allowed"
@@ -1945,8 +1955,22 @@ def main() -> int:
         "F15": {"tier1": 0, "tier2": 0},
     }
 
+    def launch_browser() -> Any:
+        return pw.chromium.launch(
+            headless=True,
+            args=["--disable-dev-shm-usage", "--no-sandbox", "--disable-gpu"],
+        )
+
+    def is_transient_renderer_crash(exc: Exception) -> bool:
+        msg = f"{type(exc).__name__}: {exc}"
+        return (
+            "Page crashed" in msg
+            or "TargetClosedError" in msg
+            or "Failed to fetch dynamically imported module" in msg
+        )
+
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=True)
+        browser = launch_browser()
         browser_version = browser.version
         uc = UiTestContext(args, browser)
         try:
@@ -1958,7 +1982,18 @@ def main() -> int:
                             by_feature[f][tier] += 1
                 t0 = time.time()
                 try:
-                    evidence = fn(uc)
+                    try:
+                        evidence = fn(uc)
+                    except Exception as first_exc:
+                        if not is_transient_renderer_crash(first_exc):
+                            raise
+                        try:
+                            browser.close()
+                        except Exception:
+                            pass
+                        browser = launch_browser()
+                        uc.browser = browser
+                        evidence = fn(uc)
                     status = "passed"
                     error = None
                     by_tier[tier]["passed"] += 1
@@ -1987,7 +2022,10 @@ def main() -> int:
                 tag = "PASS" if status == "passed" else "SKIP" if status == "skipped" else "FAIL"
                 print(f"[{tag}] {tid} ({dur_ms}ms) - {evidence or error}", flush=True)
         finally:
-            browser.close()
+            try:
+                browser.close()
+            except Exception:
+                pass
 
     passed = sum(1 for r in results if r["status"] == "passed")
     failed = sum(1 for r in results if r["status"] == "failed")
