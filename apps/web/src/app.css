@@ -1,1 +1,77 @@
 @import "tailwindcss";
+
+@theme {
+	--color-obsidian-950: #0B0E12;
+	--color-obsidian-900: #12171E;
+	--color-obsidian-800: #19202A;
+
+	--color-ink-primary: #F8FAFC;
+	--color-ink-secondary: #CBD5E1;
+	--color-ink-muted: #94A3B8;
+
+	--color-border-subtle: #64748B;
+
+	--color-amber-500: #F59E0B;
+	--color-amber-400: #FBBF24;
+
+	--color-status-ok: #34D399;
+	--color-status-danger: #F87171;
+}
+
+@layer base {
+	html {
+		color-scheme: dark;
+		background-color: var(--color-obsidian-950);
+		color: var(--color-ink-primary);
+	}
+
+	body {
+		min-height: 100vh;
+		background-color: var(--color-obsidian-950);
+		color: var(--color-ink-primary);
+	}
+
+	a[href]:not([aria-disabled="true"]),
+	button:not(:disabled):not([aria-disabled="true"]),
+	summary,
+	select:not(:disabled):not([aria-disabled="true"]),
+	label[for],
+	label:has(> input[type="checkbox"]:not(:disabled), > input[type="radio"]:not(:disabled)),
+	[role="button"]:not([aria-disabled="true"]),
+	[role="link"]:not([aria-disabled="true"]),
+	[role="tab"]:not([aria-disabled="true"]),
+	[role="menuitem"]:not([aria-disabled="true"]),
+	[role="option"]:not([aria-disabled="true"]),
+	[role="switch"]:not([aria-disabled="true"]),
+	input[type="checkbox"]:not(:disabled),
+	input[type="radio"]:not(:disabled),
+	input[type="file"]:not(:disabled),
+	input[type="submit"]:not(:disabled),
+	input[type="button"]:not(:disabled),
+	input[type="reset"]:not(:disabled),
+	input[type="range"]:not(:disabled),
+	input[type="color"]:not(:disabled) {
+		cursor: pointer;
+	}
+
+	:disabled,
+	[aria-disabled="true"] {
+		cursor: not-allowed;
+	}
+
+	:focus-visible {
+		outline: 2px solid var(--color-amber-400);
+		outline-offset: 2px;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		animation-duration: 0.01ms !important;
+		animation-iteration-count: 1 !important;
+		scroll-behavior: auto !important;
+		transition-duration: 0.01ms !important;
+	}
+}
