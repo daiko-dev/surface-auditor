@@ -197,6 +197,47 @@
 					{/if}
 				</div>
 
+				{#if report.diff && (report.diff.added.length > 0 || report.diff.removed.length > 0)}
+					<section
+						aria-label="Cambios respecto al escaneo anterior"
+						class="rounded border border-border-subtle bg-obsidian-900 p-4"
+					>
+						<h2 class="text-xs font-semibold uppercase tracking-wider text-amber-400">
+							Cambios de subdominios detectados ({formatScannedAt(report.diff.previousScanAt)})
+						</h2>
+						<div class="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
+							<div class="min-w-0 rounded border border-border-subtle/60 bg-obsidian-800 p-3">
+								<p class="text-xs font-semibold text-status-ok">
+									Nuevos ({report.diff.added.length})
+								</p>
+								{#if report.diff.added.length > 0}
+									<ul class="mt-2 space-y-1 font-mono text-xs text-ink-primary">
+										{#each report.diff.added as sub (sub)}
+											<li class="break-all">+ {sub}</li>
+										{/each}
+									</ul>
+								{:else}
+									<p class="mt-2 text-xs text-ink-muted">Sin subdominios nuevos.</p>
+								{/if}
+							</div>
+							<div class="min-w-0 rounded border border-border-subtle/60 bg-obsidian-800 p-3">
+								<p class="text-xs font-semibold text-status-danger">
+									Retirados ({report.diff.removed.length})
+								</p>
+								{#if report.diff.removed.length > 0}
+									<ul class="mt-2 space-y-1 font-mono text-xs text-ink-primary">
+										{#each report.diff.removed as sub (sub)}
+											<li class="break-all">- {sub}</li>
+										{/each}
+									</ul>
+								{:else}
+									<p class="mt-2 text-xs text-ink-muted">Sin subdominios retirados.</p>
+								{/if}
+							</div>
+						</div>
+					</section>
+				{/if}
+
 				{#if report.warnings.length > 0}
 					<aside
 						aria-label="Advertencias de recolección"
