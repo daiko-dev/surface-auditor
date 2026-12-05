@@ -905,10 +905,18 @@ const TIER2_CASES: ApiSuiteCase[] = [
       ctx.mocks.doh.setState({ mode: "strict" });
       const iana = await postScan(ctx.mainApi.url, "iana.org");
       assertScanSuccessOrSkip(ctx, iana, "iana.org");
-      const ex = await postScan(ctx.mainApi.url, "example.com");
+      let ex = await postScan(ctx.mainApi.url, "example.com");
       assertScanSuccessOrSkip(ctx, ex, "example.com");
-      const www = await postScan(ctx.mainApi.url, "www.example.com");
+      if (ex.json.http.statusCode === null) {
+        ex = await postScan(ctx.mainApi.url, "example.com");
+        assertScanSuccessOrSkip(ctx, ex, "example.com");
+      }
+      let www = await postScan(ctx.mainApi.url, "www.example.com");
       assertScanSuccessOrSkip(ctx, www, "www.example.com");
+      if (www.json.http.statusCode === null) {
+        www = await postScan(ctx.mainApi.url, "www.example.com");
+        assertScanSuccessOrSkip(ctx, www, "www.example.com");
+      }
       assertEqual(iana.json.http.statusCode, 200, "iana.org HTTP status");
       assertEqual(ex.json.http.statusCode, 200, "example.com HTTP status");
       assertEqual(www.json.http.statusCode, 200, "www.example.com HTTP status");

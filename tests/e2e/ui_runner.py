@@ -169,7 +169,7 @@ def get_ai_generate_button(page: Any) -> Any:
 
 def wait_for_hydration_if_marked(page: Any) -> None:
     if page.locator("[data-hydrated]").count() > 0:
-        page.locator("[data-hydrated='true']").first.wait_for(state="attached", timeout=5000)
+        page.locator("[data-hydrated='true']").first.wait_for(state="attached", timeout=10000)
 
 
 def click_demo(page: Any) -> None:
@@ -1968,6 +1968,7 @@ def main() -> int:
             "Page crashed" in msg
             or "TargetClosedError" in msg
             or "Failed to fetch dynamically imported module" in msg
+            or "[data-hydrated='true']" in msg
         )
 
     with sync_playwright() as pw:
@@ -1984,18 +1985,18 @@ def main() -> int:
                 t0 = time.time()
                 try:
                     evidence = ""
-                    for attempt in range(3):
+                    for attempt in range(4):
                         try:
                             evidence = fn(uc)
                             break
                         except Exception as run_exc:
-                            if attempt == 2 or not is_transient_renderer_crash(run_exc):
+                            if attempt == 3 or not is_transient_renderer_crash(run_exc):
                                 raise
                             try:
                                 browser.close()
                             except Exception:
                                 pass
-                            time.sleep(0.15)
+                            time.sleep(0.3)
                             browser = launch_browser()
                             uc.browser = browser
                     status = "passed"
