@@ -483,7 +483,11 @@ def run_selftest(contrast_script: str) -> dict[str, Any]:
 
     try:
         with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
+            browser = p.chromium.launch(
+                channel="chromium",
+                headless=True,
+                args=["--disable-dev-shm-usage", "--no-sandbox", "--disable-gpu"],
+            )
             try:
                 browser_version = browser.version
                 ctx = browser.new_context(viewport={"width": 1440, "height": 900})

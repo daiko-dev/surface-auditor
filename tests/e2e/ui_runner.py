@@ -1957,6 +1957,7 @@ def main() -> int:
 
     def launch_browser() -> Any:
         return pw.chromium.launch(
+            channel="chromium",
             headless=True,
             args=["--disable-dev-shm-usage", "--no-sandbox", "--disable-gpu"],
         )
