@@ -1,21 +1,118 @@
 @import "tailwindcss";
 
+/* motion-core:tokens:start */
+@variant dark (&:where(.dark, .dark *));
+
+:root {
+	--base-hue: 265;
+
+	--radius-base: 0.275rem;
+
+	--background-inset: oklch(0.9764 0.0013 var(--base-hue));
+	--background: oklch(1 0 0);
+	--background-muted: oklch(0.956 0.002 var(--base-hue));
+	--fixed-light: oklch(1 0 0);
+	--fixed-dark: oklch(0.183 0.006 var(--base-hue));
+	--foreground: oklch(0.1881 0.006 var(--base-hue));
+	--foreground-muted: oklch(0.5493 0.0081 var(--base-hue));
+	--accent: oklch(0.6996 0.201959 44.4414);
+	--accent-secondary: oklch(0.5096 0.151959 44.4414);
+	--border: oklch(0.4224 0.0013 var(--base-hue) / 0.1);
+
+	--shadow-xs: 0px 1px 1px -0.5px rgba(0, 0, 0, 0.06);
+	--shadow-sm:
+		0px 1px 1px -0.5px rgba(0, 0, 0, 0.06),
+		0px 3px 3px -1.5px rgba(0, 0, 0, 0.06);
+	--shadow-md:
+		0px 1px 1px -0.5px rgba(0, 0, 0, 0.06),
+		0px 3px 3px -1.5px rgba(0, 0, 0, 0.06), 0px 6px 6px -3px rgba(0, 0, 0, 0.06);
+	--shadow-lg:
+		0px 1px 1px -0.5px rgba(0, 0, 0, 0.06),
+		0px 3px 3px -1.5px rgba(0, 0, 0, 0.06),
+		0px 6px 6px -3px rgba(0, 0, 0, 0.06), 0px 12px 12px -6px rgba(0, 0, 0, 0.06);
+	--shadow-xl:
+		0px 1px 1px -0.5px rgba(0, 0, 0, 0.06),
+		0px 3px 3px -1.5px rgba(0, 0, 0, 0.06),
+		0px 6px 6px -3px rgba(0, 0, 0, 0.06),
+		0px 12px 12px -6px rgba(0, 0, 0, 0.06),
+		0px 24px 24px -12px rgba(0, 0, 0, 0.06);
+	--shadow-2xl:
+		0px 1px 1px -0.5px rgba(0, 0, 0, 0.06),
+		0px 3px 3px -1.5px rgba(0, 0, 0, 0.06),
+		0px 6px 6px -3px rgba(0, 0, 0, 0.06),
+		0px 12px 12px -6px rgba(0, 0, 0, 0.06),
+		0px 24px 24px -12px rgba(0, 0, 0, 0.06),
+		0px 48px 48px -24px rgba(0, 0, 0, 0.06);
+}
+
+.dark {
+	--background-inset: oklch(0.2099 0.0039 var(--base-hue));
+	--background: oklch(0.2574 0.0056 var(--base-hue));
+	--background-muted: oklch(0.283 0.0091 var(--base-hue));
+	--foreground: oklch(0.9674 0.0013 var(--base-hue));
+	--foreground-muted: oklch(0.669 0.0107 var(--base-hue));
+	--accent: oklch(0.6996 0.181959 44.4414);
+	--accent-secondary: oklch(0.5096 0.131959 44.4414);
+	--border: oklch(0.999 0.013 var(--base-hue) / 0.05);
+}
+
 @theme {
-	--color-obsidian-950: #0B0E12;
-	--color-obsidian-900: #12171E;
-	--color-obsidian-800: #19202A;
+	--color-fixed-light: var(--fixed-light);
+	--color-fixed-dark: var(--fixed-dark);
+	--color-background-inset: var(--background-inset);
+	--color-background: var(--background);
+	--color-background-muted: var(--background-muted);
+	--color-foreground: var(--foreground);
+	--color-foreground-muted: var(--foreground-muted);
+	--color-accent: var(--accent);
+	--color-accent-secondary: var(--accent-secondary);
+	--color-border: var(--border);
 
-	--color-ink-primary: #F8FAFC;
-	--color-ink-secondary: #CBD5E1;
-	--color-ink-muted: #94A3B8;
+	--radius-xs: calc(var(--radius-base) * 1);
+	--radius-sm: calc(var(--radius-base) * 2);
+	--radius-md: calc(var(--radius-base) * 3);
+	--radius-lg: calc(var(--radius-base) * 4);
+	--radius-xl: calc(var(--radius-base) * 6);
+	--radius-2xl: calc(var(--radius-base) * 8);
+	--radius-3xl: calc(var(--radius-base) * 12);
+	--radius-4xl: calc(var(--radius-base) * 16);
+	--radius-full: 9999px;
 
-	--color-border-subtle: #64748B;
+	--shadow-xs: var(--shadow-xs);
+	--shadow-sm: var(--shadow-sm);
+	--shadow-md: var(--shadow-md);
+	--shadow-lg: var(--shadow-lg);
+	--shadow-xl: var(--shadow-xl);
+	--shadow-2xl: var(--shadow-2xl);
+}
+/* motion-core:tokens:end */
+
+@theme {
+	--font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+	--font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+	--color-obsidian-950: #08090A;
+	--color-obsidian-900: #0E0F12;
+	--color-obsidian-800: #16181D;
+	--color-obsidian-750: #1E2128;
+
+	--color-ink-primary: #F4F5F6;
+	--color-ink-secondary: #B4B8C0;
+	--color-ink-muted: #8A8F98;
+
+	--color-border-subtle: rgba(255, 255, 255, 0.08);
 
 	--color-amber-500: #F59E0B;
 	--color-amber-400: #FBBF24;
 
 	--color-status-ok: #34D399;
+	--color-status-warn: #FBBF24;
+	--color-status-high: #FB923C;
 	--color-status-danger: #F87171;
+
+	--ease-out-quart: cubic-bezier(0.23, 1, 0.32, 1);
+	--ease-in-out-quart: cubic-bezier(0.77, 0, 0.175, 1);
+	--ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 @layer base {
@@ -23,12 +120,41 @@
 		color-scheme: dark;
 		background-color: var(--color-obsidian-950);
 		color: var(--color-ink-primary);
+		font-family: var(--font-sans);
+		-webkit-font-smoothing: antialiased;
+		-moz-osx-font-smoothing: grayscale;
+		scrollbar-color: #272930 #08090A;
+		scrollbar-width: thin;
 	}
 
 	body {
 		min-height: 100vh;
 		background-color: var(--color-obsidian-950);
 		color: var(--color-ink-primary);
+		overflow-x: hidden;
+	}
+
+	::selection {
+		background-color: rgba(229, 229, 230, 0.22);
+		color: #FFFFFF;
+	}
+
+	::-webkit-scrollbar {
+		width: 8px;
+		height: 8px;
+	}
+
+	::-webkit-scrollbar-track {
+		background: #08090A;
+	}
+
+	::-webkit-scrollbar-thumb {
+		background: #252830;
+		border-radius: 9999px;
+	}
+
+	::-webkit-scrollbar-thumb:hover {
+		background: #353944;
 	}
 
 	a[href]:not([aria-disabled="true"]),
@@ -60,9 +186,51 @@
 	}
 
 	:focus-visible {
-		outline: 2px solid var(--color-amber-400);
+		outline: 2px solid #E5E5E6;
 		outline-offset: 2px;
 	}
+
+	button:not(:disabled):not([aria-disabled="true"]) {
+		transition:
+			transform 150ms var(--ease-out-quart),
+			background-color 150ms var(--ease-out-quart),
+			border-color 150ms var(--ease-out-quart),
+			color 150ms var(--ease-out-quart),
+			opacity 150ms var(--ease-out-quart);
+	}
+
+	button:not(:disabled):not([aria-disabled="true"]):active {
+		transform: scale(0.97);
+	}
+}
+
+/* Svelte Flow clean dark theme overrides */
+.surface-flow .svelte-flow {
+	background-color: #08090A;
+	--xy-background-color: #08090A;
+	--xy-edge-stroke-default: rgba(138, 143, 152, 0.45);
+	--xy-edge-stroke-selected: #E5E5E6;
+	--xy-controls-button-background-color: #16181D;
+	--xy-controls-button-background-color-hover: #1E2128;
+	--xy-controls-button-color: #F4F5F6;
+	--xy-controls-button-border-color: rgba(255, 255, 255, 0.1);
+	--xy-minimap-background-color: #0E0F12;
+}
+
+.surface-flow .svelte-flow__controls {
+	border: 1px solid rgba(255, 255, 255, 0.1);
+	border-radius: 0.5rem;
+	overflow: hidden;
+	box-shadow: none;
+}
+
+.surface-flow .svelte-flow__controls button {
+	min-width: 36px;
+	min-height: 36px;
+}
+
+.surface-flow .svelte-flow__attribution {
+	display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

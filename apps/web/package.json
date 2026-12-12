@@ -20,11 +20,23 @@
 		"@sveltejs/kit": "^3.2.0",
 		"@sveltejs/vite-plugin-svelte": "^7.3.1",
 		"@tailwindcss/vite": "^4.3.5",
+		"@types/gsap": "^3.0.0",
 		"@types/node": "^26.6.11",
 		"svelte": "^5.57.3",
 		"svelte-check": "^4.7.8",
 		"tailwindcss": "^4.3.5",
 		"typescript": "^6.0.3",
 		"vite": "^8.3.8"
+	},
+	"dependencies": {
+		"@formkit/auto-animate": "^0.11.0",
+		"@number-flow/svelte": "^0.4.2",
+		"@xyflow/svelte": "^2.1.0",
+		"bits-ui": "^2.24.1",
+		"clsx": "^2.1.1",
+		"gsap": "^3.14.2",
+		"lucide-svelte": "^1.0.1",
+		"svelte-sonner": "^1.2.3",
+		"tailwind-merge": "^3.4.0"
 	}
 }

@@ -1,18 +1,21 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import Menu from 'lucide-svelte/icons/menu';
 
 	interface Props {
 		domainValue?: string;
 		isLoading?: boolean;
 		onScan: (domain: string) => void;
 		onLoadDemo: () => void;
+		onOpenMobileMenu?: () => void;
 	}
 
 	let {
 		domainValue = $bindable(''),
 		isLoading = false,
 		onScan,
-		onLoadDemo
+		onLoadDemo,
+		onOpenMobileMenu
 	}: Props = $props();
 
 	let validationError = $state<string | null>(null);
@@ -30,7 +33,9 @@
 	const WHITESPACE_RE = /\s/;
 	const INVALID_CHARS_RE = /[^a-z0-9.\-:\[\]]/;
 
-	function validateTarget(raw: string): { valid: true; normalized: string } | { valid: false; message: string } {
+	function validateTarget(
+		raw: string
+	): { valid: true; normalized: string } | { valid: false; message: string } {
 		const normalized = raw.trim().toLowerCase();
 
 		if (normalized.length === 0) {
@@ -86,39 +91,28 @@
 	}
 </script>
 
-<header class="border-b border-border-subtle/50 bg-obsidian-900">
-	<div class="mx-auto max-w-6xl px-4 py-5 sm:px-6">
-		<div class="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-			<div class="min-w-0 space-y-2">
-				<div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-					<h1 class="text-2xl font-semibold tracking-tight text-ink-primary sm:text-3xl">
-						Surface Auditor
-					</h1>
-					<span class="font-mono text-xs uppercase tracking-wider text-amber-400">
-						Consola OSINT Pasiva
-					</span>
-				</div>
-				<p class="max-w-2xl text-sm text-ink-secondary">
-					Inspección técnica de superficie externa: transparencia de certificados, DNS anti-spoofing y cabeceras HTTP defensivas.
-				</p>
-			</div>
+<header class="border-b border-white/[0.08] bg-obsidian-950">
+	<div class="mx-auto w-full max-w-6xl px-4 py-3 sm:px-6">
+		<div class="flex items-start gap-2 sm:items-center">
+			{#if onOpenMobileMenu}
+				<button
+					type="button"
+					onclick={onOpenMobileMenu}
+					aria-label="Abrir menú lateral"
+					class="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg border border-[#5E626A] bg-obsidian-900 text-ink-secondary transition-colors hover:bg-obsidian-800 hover:text-ink-primary lg:hidden"
+				>
+					<Menu class="h-4 w-4" aria-hidden="true" />
+				</button>
+			{/if}
 
-			<p
-				class="max-w-md rounded border border-border-subtle/60 bg-obsidian-800 px-3 py-2 text-xs leading-relaxed text-ink-secondary"
+			<form
+				class="min-w-0 flex-1"
+				data-hydrated={hydrated ? 'true' : 'false'}
+				onsubmit={handleSubmit}
+				novalidate
 			>
-				<span class="font-semibold text-amber-400">Uso ético:</span> audita únicamente dominios propios o con autorización expresa; recolección 100% pasiva.
-			</p>
-		</div>
-
-		<form class="mt-5" data-hydrated={hydrated ? 'true' : 'false'} onsubmit={handleSubmit} novalidate>
-			<div class="flex flex-col gap-3 sm:flex-row sm:items-end">
-				<div class="min-w-0 flex-1">
-					<label
-						for="domain-input"
-						class="mb-1.5 block text-xs font-medium uppercase tracking-wider text-ink-secondary"
-					>
-						Dominio objetivo
-					</label>
+				<div class="flex flex-col gap-2 sm:flex-row sm:items-center">
+					<label for="domain-input" class="sr-only">Dominio objetivo</label>
 					<input
 						bind:this={inputEl}
 						id="domain-input"
@@ -127,48 +121,44 @@
 						autocomplete="off"
 						autocapitalize="none"
 						spellcheck="false"
-						placeholder="ejemplo.com"
+						placeholder="Auditar dominio (ej. ejemplo.com)"
 						bind:value={domainValue}
 						oninput={handleInput}
 						aria-invalid={validationError ? 'true' : undefined}
 						aria-describedby={validationError ? 'domain-error' : 'domain-hint'}
-						class="min-h-[44px] w-full rounded border border-border-subtle bg-obsidian-800 px-3.5 py-2 font-mono text-sm text-ink-primary placeholder:text-ink-muted focus:border-amber-400 focus:outline-none"
+						class="min-h-[44px] w-full min-w-0 flex-1 rounded-lg border border-[#5E626A] bg-obsidian-900 px-3 font-mono text-sm text-ink-primary placeholder:text-ink-muted transition-colors focus:border-[#E5E5E6]"
 					/>
+
+					<div class="flex flex-wrap items-center gap-2 sm:shrink-0 sm:flex-nowrap">
+						<button
+							type="submit"
+							disabled={isLoading}
+							aria-disabled={isLoading}
+							class="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg bg-[#E5E5E6] px-4 text-sm font-medium whitespace-nowrap text-[#08090A] transition-colors hover:bg-white disabled:opacity-50"
+						>
+							{isLoading ? 'Auditar Superficie...' : 'Auditar Superficie'}
+						</button>
+
+						<button
+							type="button"
+							onclick={onLoadDemo}
+							class="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-[#5E626A] bg-transparent px-3.5 text-sm font-medium whitespace-nowrap text-ink-secondary transition-colors hover:bg-obsidian-800 hover:text-ink-primary"
+						>
+							Cargar Demo
+						</button>
+					</div>
 				</div>
 
-				<div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
-					<button
-						type="submit"
-						disabled={isLoading}
-						aria-disabled={isLoading}
-						class="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded bg-amber-500 px-5 py-2.5 text-sm font-semibold text-obsidian-950 transition-colors hover:bg-amber-400 disabled:opacity-60"
-					>
-						{isLoading ? 'Auditar Superficie...' : 'Auditar Superficie'}
-					</button>
-
-					<button
-						type="button"
-						onclick={onLoadDemo}
-						class="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded border border-border-subtle bg-obsidian-800 px-4 py-2.5 text-sm font-medium text-ink-primary transition-colors hover:border-amber-400 hover:text-amber-400"
-					>
-						Cargar Demo
-					</button>
-				</div>
-			</div>
-
-			{#if validationError}
-				<p
-					id="domain-error"
-					role="alert"
-					class="mt-2.5 rounded border border-status-danger/70 bg-obsidian-950 px-3 py-2 text-sm text-status-danger"
-				>
-					{validationError}
+				<p id="domain-hint" class="sr-only">
+					Introduce un nombre de dominio sin esquema HTTP (por ejemplo: ejemplo.com).
 				</p>
-			{:else}
-				<p id="domain-hint" class="mt-2 text-xs text-ink-muted">
-					Introduce un nombre de dominio sin esquema HTTP (ej. <span class="font-mono text-ink-secondary">organizacion.org</span>).
-				</p>
-			{/if}
-		</form>
+
+				{#if validationError}
+					<p id="domain-error" role="alert" class="mt-2 text-xs text-status-danger">
+						{validationError}
+					</p>
+				{/if}
+			</form>
+		</div>
 	</div>
 </header>

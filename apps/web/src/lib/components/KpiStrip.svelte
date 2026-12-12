@@ -1,4 +1,5 @@
 <script lang="ts">
+	import NumberFlow from '@number-flow/svelte';
 	import type { RiskLevel, ScanReport } from '#lib/types.ts';
 
 	interface Props {
@@ -7,11 +8,23 @@
 
 	let { report }: Props = $props();
 
-	const RISK_META: Record<RiskLevel, { label: string; toneClass: string }> = {
-		low: { label: 'Bajo', toneClass: 'text-status-ok border-status-ok/50' },
-		medium: { label: 'Medio', toneClass: 'text-amber-400 border-amber-400/50' },
-		high: { label: 'Alto', toneClass: 'text-amber-400 border-amber-500/70' },
-		critical: { label: 'Crítico', toneClass: 'text-status-danger border-status-danger/60' }
+	const RISK_META: Record<RiskLevel, { label: string; badgeClass: string }> = {
+		low: {
+			label: 'Bajo',
+			badgeClass: 'border-[rgba(52,211,153,0.4)] bg-[rgba(16,185,129,0.14)] text-status-ok'
+		},
+		medium: {
+			label: 'Medio',
+			badgeClass: 'border-[rgba(251,191,36,0.4)] bg-[rgba(245,158,11,0.14)] text-status-warn'
+		},
+		high: {
+			label: 'Alto',
+			badgeClass: 'border-[rgba(251,146,60,0.4)] bg-[rgba(249,115,22,0.14)] text-status-high'
+		},
+		critical: {
+			label: 'Crítico',
+			badgeClass: 'border-[rgba(248,113,113,0.4)] bg-[rgba(244,63,94,0.14)] text-status-danger'
+		}
 	};
 
 	const SPF_LABELS: Record<ScanReport['dns']['spf']['policy'], string> = {
@@ -30,128 +43,171 @@
 	};
 
 	let safeScore = $derived(
-		Number.isFinite(report.riskScore) ? Math.min(100, Math.max(0, Math.round(report.riskScore))) : 0
+		Number.isFinite(report.riskScore)
+			? Math.min(100, Math.max(0, Math.round(report.riskScore)))
+			: 0
 	);
 
 	let riskMeta = $derived(RISK_META[report.riskLevel] ?? RISK_META.medium);
 
 	let subdomainTotal = $derived(
-		Number.isFinite(report.crt.total) ? Math.max(0, Math.trunc(report.crt.total)) : report.crt.subdomains.length
+		Number.isFinite(report.crt.total)
+			? Math.max(0, Math.trunc(report.crt.total))
+			: report.crt.subdomains.length
 	);
 
 	let antiSpoofingSummary = $derived.by(() => {
 		const spfStrong = report.dns.spf.policy === 'strict';
-		const dmarcStrong = report.dns.dmarc.policy === 'reject' || report.dns.dmarc.policy === 'quarantine';
+		const dmarcStrong =
+			report.dns.dmarc.policy === 'reject' || report.dns.dmarc.policy === 'quarantine';
 		const hasAny = report.dns.spf.present || report.dns.dmarc.present;
 
 		if (spfStrong && dmarcStrong) {
-			return { label: 'Protegido', toneClass: 'text-status-ok' };
+			return {
+				label: 'Protegido',
+				badgeClass: 'border-[rgba(52,211,153,0.4)] bg-[rgba(16,185,129,0.14)] text-status-ok'
+			};
 		}
 		if (hasAny) {
-			return { label: 'Parcial', toneClass: 'text-amber-400' };
+			return {
+				label: 'Parcial',
+				badgeClass: 'border-[rgba(251,191,36,0.4)] bg-[rgba(245,158,11,0.14)] text-status-warn'
+			};
 		}
-		return { label: 'Sin protección', toneClass: 'text-status-danger' };
+		return {
+			label: 'Sin protección',
+			badgeClass: 'border-[rgba(248,113,113,0.4)] bg-[rgba(244,63,94,0.14)] text-status-danger'
+		};
 	});
 
-	let missingHeadersDisplay = $derived.by(() => {
-		if (report.http.statusCode === null) {
-			return 'Inaccesible';
-		}
-		return Number.isFinite(report.http.missingCount)
-			? String(Math.max(0, Math.trunc(report.http.missingCount)))
-			: '0';
-	});
+	let spfTextClass = $derived(
+		report.dns.spf.policy === 'strict'
+			? 'text-status-ok'
+			: report.dns.spf.present
+				? 'text-status-warn'
+				: 'text-status-danger'
+	);
+
+	let dmarcTextClass = $derived(
+		report.dns.dmarc.policy === 'reject' || report.dns.dmarc.policy === 'quarantine'
+			? 'text-status-ok'
+			: report.dns.dmarc.present
+				? 'text-status-warn'
+				: 'text-status-danger'
+	);
+
+	let safeStatusCode = $derived(
+		report.http.statusCode !== null && Number.isFinite(report.http.statusCode)
+			? Math.trunc(report.http.statusCode)
+			: null
+	);
+
+	let missingNum = $derived(
+		Number.isFinite(report.http.missingCount)
+			? Math.max(0, Math.trunc(report.http.missingCount))
+			: 0
+	);
 </script>
 
-<section aria-label="Indicadores clave de exposición">
-	<div class="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-[1.35fr_1fr_1fr_1fr]">
-		<article class="min-w-0 rounded border border-border-subtle/70 bg-obsidian-900 p-4">
-			<h2 class="flex items-start justify-between gap-2">
-				<span class="text-xs font-semibold uppercase tracking-wider text-ink-secondary">
+<section
+	aria-label="Indicadores clave de exposición"
+	class="rounded-lg border border-white/[0.08] bg-obsidian-900"
+>
+	<div class="grid grid-cols-1 divide-y divide-white/[0.08] md:grid-cols-2 md:divide-x md:divide-y-0 lg:grid-cols-4">
+		<article class="min-w-0 p-4">
+			<header class="flex items-center justify-between gap-2">
+				<h2 class="text-xs font-medium uppercase tracking-wider text-ink-muted">
 					Índice de Exposición
-				</span>
-				<span
-					class="rounded border px-2 py-0.5 text-xs font-semibold {riskMeta.toneClass}"
-				>
+				</h2>
+				<span class="shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium {riskMeta.badgeClass}">
 					{riskMeta.label}
 				</span>
-			</h2>
-			<p class="mt-3 flex items-baseline gap-2">
-				<span class="font-mono text-3xl font-semibold text-ink-primary">{safeScore}</span>
-				<span class="font-mono text-sm text-ink-muted">/ 100</span>
-			</p>
-			<p class="mt-2 break-all text-xs text-ink-muted">
-				Objetivo: <span class="font-mono text-ink-secondary">{report.domain}</span>
-			</p>
-		</article>
+			</header>
 
-		<article class="min-w-0 rounded border border-border-subtle/60 bg-obsidian-900 p-4">
-			<h2 class="text-xs font-semibold uppercase tracking-wider text-ink-secondary">
-				Subdominios Únicos
-			</h2>
-			<p class="mt-3 font-mono text-3xl font-semibold text-ink-primary">
-				{subdomainTotal}
-			</p>
-			<p class="mt-2 text-xs text-ink-muted">
-				Registros observados en crt.sh
-			</p>
-		</article>
-
-		<article class="min-w-0 rounded border border-border-subtle/60 bg-obsidian-900 p-4">
-			<h2 class="flex items-start justify-between gap-2">
-				<span class="text-xs font-semibold uppercase tracking-wider text-ink-secondary">
-					Anti-Spoofing
+			<p class="mt-2.5 flex items-baseline gap-1.5 font-mono text-2xl font-semibold tracking-tight tabular-nums text-ink-primary">
+				<span aria-hidden="true">
+					<NumberFlow value={safeScore} respectMotionPreference={true} />
 				</span>
-				<span class="text-xs font-semibold {antiSpoofingSummary.toneClass}">
+				<span class="sr-only">{safeScore}</span>
+				<span class="text-sm font-normal text-ink-muted">/ 100</span>
+			</p>
+
+			<p class="mt-2 break-all font-mono text-xs text-ink-muted">
+				{report.domain}
+			</p>
+		</article>
+
+		<article class="min-w-0 p-4">
+			<header class="flex items-center justify-between gap-2">
+				<h2 class="text-xs font-medium uppercase tracking-wider text-ink-muted">
+					Subdominios Únicos
+				</h2>
+			</header>
+
+			<p class="mt-2.5 font-mono text-2xl font-semibold tracking-tight tabular-nums text-ink-primary">
+				<span aria-hidden="true">
+					<NumberFlow value={subdomainTotal} respectMotionPreference={true} />
+				</span>
+				<span class="sr-only">{subdomainTotal}</span>
+			</p>
+
+			<p class="mt-2 text-xs text-ink-muted">
+				Registros en crt.sh
+			</p>
+		</article>
+
+		<article class="min-w-0 p-4">
+			<header class="flex items-center justify-between gap-2">
+				<h2 class="text-xs font-medium uppercase tracking-wider text-ink-muted">
+					Anti-Spoofing
+				</h2>
+				<span class="shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium {antiSpoofingSummary.badgeClass}">
 					{antiSpoofingSummary.label}
 				</span>
-			</h2>
-			<dl class="mt-3 space-y-1.5 text-xs">
-				<div class="flex items-baseline justify-between gap-2">
-					<dt class="font-mono text-ink-muted">SPF</dt>
-					<dd
-						class="text-right font-medium {report.dns.spf.policy === 'strict'
-							? 'text-status-ok'
-							: report.dns.spf.present
-								? 'text-amber-400'
-								: 'text-status-danger'}"
-					>
-						{SPF_LABELS[report.dns.spf.policy]}
-					</dd>
-				</div>
-				<div class="flex items-baseline justify-between gap-2">
-					<dt class="font-mono text-ink-muted">DMARC</dt>
-					<dd
-						class="text-right font-medium {report.dns.dmarc.policy === 'reject' ||
-						report.dns.dmarc.policy === 'quarantine'
-							? 'text-status-ok'
-							: report.dns.dmarc.present
-								? 'text-amber-400'
-								: 'text-status-danger'}"
-					>
-						{DMARC_LABELS[report.dns.dmarc.policy]}
-					</dd>
-				</div>
-			</dl>
+			</header>
+
+			<ul class="mt-2.5 space-y-1 text-xs">
+				<li class="flex flex-wrap items-baseline justify-between gap-x-2">
+					<span class="font-mono text-ink-muted">SPF:</span>
+					<span class="font-mono font-medium {spfTextClass}">
+						{SPF_LABELS[report.dns.spf.policy] ?? 'Ausente'}
+					</span>
+				</li>
+				<li class="flex flex-wrap items-baseline justify-between gap-x-2">
+					<span class="font-mono text-ink-muted">DMARC:</span>
+					<span class="font-mono font-medium {dmarcTextClass}">
+						{DMARC_LABELS[report.dns.dmarc.policy] ?? 'Ausente'}
+					</span>
+				</li>
+			</ul>
 		</article>
 
-		<article class="min-w-0 rounded border border-border-subtle/60 bg-obsidian-900 p-4">
-			<h2 class="text-xs font-semibold uppercase tracking-wider text-ink-secondary">
-				Cabeceras Faltantes
-			</h2>
-			<p
-				class="mt-3 font-mono text-2xl font-semibold sm:text-3xl {report.http.statusCode === null
-					? 'text-status-danger'
-					: report.http.missingCount > 0
-						? 'text-amber-400'
+		<article class="min-w-0 p-4">
+			<header class="flex items-center justify-between gap-2">
+				<h2 class="text-xs font-medium uppercase tracking-wider text-ink-muted">
+					Cabeceras Faltantes
+				</h2>
+			</header>
+
+			{#if safeStatusCode === null}
+				<p class="mt-2.5 font-mono text-2xl font-semibold tracking-tight text-status-danger">
+					Inaccesible
+				</p>
+			{:else}
+				<p
+					class="mt-2.5 font-mono text-2xl font-semibold tracking-tight tabular-nums {missingNum > 0
+						? 'text-status-warn'
 						: 'text-status-ok'}"
-			>
-				{missingHeadersDisplay}
-			</p>
+				>
+					<span aria-hidden="true">
+						<NumberFlow value={missingNum} respectMotionPreference={true} />
+					</span>
+					<span class="sr-only">{missingNum}</span>
+				</p>
+			{/if}
+
 			<p class="mt-2 text-xs text-ink-muted">
-				{report.http.statusCode === null
-					? 'Sin respuesta HTTP en el destino'
-					: `HTTP ${report.http.statusCode} evaluado`}
+				{safeStatusCode === null ? 'Sin respuesta HTTP' : `HTTP ${safeStatusCode} evaluado`}
 			</p>
 		</article>
 	</div>

@@ -101,7 +101,11 @@ function getDb(): Database {
   }
 
   if (!isMemoryTarget(targetPath) && !targetPath.startsWith('file:')) {
-    mkdirSync(dirname(targetPath), { recursive: true });
+    const parentDir = dirname(targetPath);
+    // On Windows, mkdirSync('.') throws EEXIST even with recursive: true.
+    if (parentDir && parentDir !== '.') {
+      mkdirSync(parentDir, { recursive: true });
+    }
   }
 
   const db = new Database(targetPath, { create: true });
